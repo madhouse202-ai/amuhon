@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+export { AOZORA_URL_VALIDATION_VERSION } from "./aozora-classification-runtime.ts";
 import JSZip from "jszip";
 import type { BookWork, CatalogSourceMetadata } from "./book.ts";
 
@@ -78,8 +79,17 @@ function normalizeColumnName(value: string): string {
   return value.trim().replace(/^\uFEFF/, "").replace(/^"|"$/g, "").replace(/\s+/g, "").replace(/　/g, "");
 }
 
-export function validateAozoraCatalogUrl(value: string, id: string, kind: "xhtml" | "text" | "card"): string | null {
+export function validateAozoraCatalogUrl(
+  value: string,
+  id: string,
+  kind: "xhtml" | "text" | "card",
+  catalogIdentity?: { cardUrl: string; personIds: readonly string[] },
+): string | null {
   try {
+    if (!value || value !== value.trim() || /[\u0000-\u0020\\%]/.test(value) || value.includes("?") || value.includes("#") || !/^\d{1,12}$/.test(id)) return null;
+    const rawAuthority = value.match(/^https:\/\/([^/?#]*)/i)?.[1];
+    const rawPath = rawAuthority === undefined ? null : value.slice(`https://${rawAuthority}`.length).split(/[?#]/, 1)[0];
+    if (!rawPath || rawPath.split("/").some((segment) => segment === "." || segment === "..")) return null;
     const url = new URL(value);
     const allowedHost = url.hostname === "www.aozora.gr.jp" || url.hostname === "aozora.gr.jp";
     if (!allowedHost || url.protocol !== "https:" || url.username || url.password || url.port || url.search || url.hash) return null;
@@ -89,6 +99,21 @@ export function validateAozoraCatalogUrl(value: string, id: string, kind: "xhtml
     const idPattern = workNumber === id ? id : `(?:${id}|${workNumber})`;
     if (kind === "card") {
       return new RegExp(`^/cards/\\d{1,12}/card${idPattern}\\.html$`, "i").test(url.pathname) ? url.toString() : null;
+    }
+    if (kind === "xhtml") {
+      const directIdHtml = url.pathname.match(new RegExp(`^/cards/(\\d{1,12})/files/${idPattern}\\.html$`, "i"));
+      if (directIdHtml) {
+        // The direct-ID form is accepted only when its folder agrees with the
+        // official CSV card URL and the CSV contributor person IDs. This avoids
+        // treating a work ID as a person folder or trusting browser input.
+        if (!catalogIdentity || !validateAozoraCatalogUrl(catalogIdentity.cardUrl, id, "card")) return null;
+        const cardFolder = new URL(catalogIdentity.cardUrl).pathname.match(/^\/cards\/(\d{1,12})\/card/i)?.[1];
+        const fileFolder = directIdHtml[1];
+        const folderMatchesContributor = catalogIdentity.personIds.some((personId) =>
+          /^\d{1,12}$/.test(personId) && personId.replace(/^0+(?=\d)/, "") === fileFolder.replace(/^0+(?=\d)/, ""));
+        if (cardFolder !== fileFolder || !folderMatchesContributor) return null;
+        return url.toString();
+      }
     }
     const extensionPattern = kind === "xhtml" ? "(?:html|xhtml)" : "(?:txt|zip)";
     return new RegExp(`^/cards/\\d{1,12}/files/${idPattern}_[A-Za-z0-9_-]+\\.${extensionPattern}$`, "i").test(url.pathname)
@@ -300,12 +325,12 @@ async function loadCatalog(fetcher: typeof fetch, forceRefresh = false): Promise
 }
 
 /** Returns a bounded, header-parsed snapshot of official catalog metadata without downloading work texts. */
-export async function resolveAozoraRightsCatalog(fetcher: typeof fetch = fetch): Promise<{
+export async function resolveAozoraRightsCatalog(fetcher: typeof fetch = fetch, forceRefreshCatalog = false): Promise<{
   fetchedAt: string;
   sha256: string;
   works: AozoraRightsCatalogWork[];
 }> {
-  const catalog = await loadCatalog(fetcher);
+  const catalog = await loadCatalog(fetcher, forceRefreshCatalog);
   return {
     fetchedAt: catalog.fetchedAt,
     sha256: catalog.sha256,
@@ -320,7 +345,10 @@ async function fetchEditionWithBytes(work: AozoraRightsCatalogWork, fetcher: typ
 }> {
   const cardUrl = validateAozoraCatalogUrl(work.cardUrl, work.id, "card");
   const textUrl = validateAozoraCatalogUrl(work.textUrl, work.id, "text");
-  const xhtmlUrl = validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml");
+  const xhtmlUrl = validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml", {
+    cardUrl: work.cardUrl,
+    personIds: work.contributors.flatMap((person) => person.personIds),
+  });
   if (work.catalogIssues.length > 0 || !cardUrl || !textUrl || !xhtmlUrl || work.contributors.length === 0 || work.contributors.length > 20 ||
       work.title.length > 500 || work.author.length > 300 ||
       work.contributors.some((person) => !person.name || person.name.length > 300 || !person.role || person.role.length > 80) ||

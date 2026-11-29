@@ -34,6 +34,7 @@ test("every admin data API verifies the server-side admin before service-role ac
     "app/api/admin/orders/[id]/route.ts",
     "app/api/admin/orders/[id]/files/[asset]/route.ts",
     "app/api/admin/orders/[id]/submission/route.ts",
+    "app/api/admin/author-cohorts/route.ts",
   ];
   for (const path of routes) {
     const source = await read(path);

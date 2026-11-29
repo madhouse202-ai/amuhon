@@ -101,11 +101,12 @@ test("the additive migration seeds exactly the current draft and gates every off
   assert.match(migration, /notify pgrst, 'reload schema'/);
 });
 
-test("work catalog API does not serialize rights facts and only emits records after the common scope filter", async () => {
+test("work catalog API merges explicit scope with server-evaluated cohort eligibility without serializing rights facts", async () => {
   const route = await readFile(new URL("app/api/works/route.ts", ROOT), "utf8");
   assert.match(route, /if \(!isCurrentAozoraRightsPolicyReady\(\)\) return \{ ready: false, works: \[\] \}/);
   assert.match(route, /get_amuhon_aozora_sellable_work_facts_v1/);
-  assert.match(route, /filterAozoraWorksByApprovedScope\(catalog\.works, scope\)/);
+  assert.match(route, /get_amuhon_aozora_author_cohort_sellable_work_facts_v1/);
+  assert.match(route, /filterAozoraWorksByApprovedScope\(catalog\.works, \[\.\.\.combined\.values\(\)\]\)/);
   assert.match(route, /contributors: work\.contributors\.map\(\(\{ name, role, reading \}\)/);
   assert.doesNotMatch(route, /workCopyrightFlags:\s*work\./);
 });
@@ -115,7 +116,7 @@ test("an unapproved policy fails the public browse, search, and index endpoints 
   let fetchCalls = 0;
   globalThis.fetch = async () => { fetchCalls += 1; throw new Error("catalog or Supabase access is not expected"); };
   try {
-    for (const query of ["browse=discover", "browse=authors", "browse=works", "q=漱石"]) {
+    for (const query of ["browse=discover", "browse=authors", "browse=works", "browse=author&personId=000879", "q=漱石"]) {
       const response = await worksGet(new Request(`https://app.test/api/works?${query}`));
       assert.equal(response.status, 503, query);
       assert.equal("works" in await response.json(), false, query);

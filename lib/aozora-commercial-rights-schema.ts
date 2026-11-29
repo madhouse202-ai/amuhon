@@ -9,6 +9,14 @@ export type AozoraCommercialRightsSnapshot = {
   catalogSha256: string;
   policy?: { policyId: string; policyVersion: string; policySha256: string };
   workFactsSha256?: string;
+  classificationRuntime?: {
+    schema: "amuhon-aozora-classification-runtime/v1";
+    commercialRightsClassifierVersion: string;
+    rightsReviewClassifierVersion: string;
+    urlValidationVersion: string;
+    rulesSha256: string;
+  };
+  cohortCriteria?: { version: string; sha256: string };
   workCopyrightFlags: string[];
   missingWorkCopyrightFlagRows: number;
   catalogPersonCopyrightFlags: string[];
@@ -54,6 +62,27 @@ export function parseAozoraCommercialRightsSnapshot(value: unknown): AozoraComme
       !count(raw.catalogRowCount, 1) ||
       !stringList(raw.sourceMetadataConflicts, 50, 100) || !stringList(raw.catalogIssues, 50, 100) ||
       !Array.isArray(raw.contributors) || raw.contributors.length > 20) return null;
+  let classificationRuntime: AozoraCommercialRightsSnapshot["classificationRuntime"];
+  if (raw.classificationRuntime !== undefined) {
+    const runtime = raw.classificationRuntime && typeof raw.classificationRuntime === "object" && !Array.isArray(raw.classificationRuntime)
+      ? raw.classificationRuntime as Record<string, unknown>
+      : null;
+    if (!runtime || runtime.schema !== "amuhon-aozora-classification-runtime/v1" ||
+        typeof runtime.commercialRightsClassifierVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(runtime.commercialRightsClassifierVersion) ||
+        typeof runtime.rightsReviewClassifierVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(runtime.rightsReviewClassifierVersion) ||
+        typeof runtime.urlValidationVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(runtime.urlValidationVersion) ||
+        typeof runtime.rulesSha256 !== "string" || !/^[a-f0-9]{64}$/.test(runtime.rulesSha256)) return null;
+    classificationRuntime = runtime as AozoraCommercialRightsSnapshot["classificationRuntime"];
+  }
+  let cohortCriteria: AozoraCommercialRightsSnapshot["cohortCriteria"];
+  if (raw.cohortCriteria !== undefined) {
+    const criteria = raw.cohortCriteria && typeof raw.cohortCriteria === "object" && !Array.isArray(raw.cohortCriteria)
+      ? raw.cohortCriteria as Record<string, unknown>
+      : null;
+    if (!criteria || typeof criteria.version !== "string" || !/^\d+\.\d+\.\d+$/.test(criteria.version) ||
+        typeof criteria.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(criteria.sha256)) return null;
+    cohortCriteria = { version: criteria.version, sha256: criteria.sha256 };
+  }
   const contributors: AozoraCommercialRightsSnapshot["contributors"] = [];
   for (const candidate of raw.contributors) {
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
@@ -85,6 +114,8 @@ export function parseAozoraCommercialRightsSnapshot(value: unknown): AozoraComme
       },
       workFactsSha256: raw.workFactsSha256 as string,
     } : {}),
+    ...(classificationRuntime ? { classificationRuntime } : {}),
+    ...(cohortCriteria ? { cohortCriteria } : {}),
     workCopyrightFlags: raw.workCopyrightFlags,
     missingWorkCopyrightFlagRows: raw.missingWorkCopyrightFlagRows as number,
     catalogPersonCopyrightFlags: raw.catalogPersonCopyrightFlags,

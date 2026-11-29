@@ -89,6 +89,7 @@ async function main() {
   }
   const summary = {
     schema: "amuhon-aozora-rights-batch-summary/v1",
+    classificationRuntime: sourcePackage.classificationRuntime,
     policy: {
       id: policy.policyId,
       version: policy.version,

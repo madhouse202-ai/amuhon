@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import JSZip from "jszip";
-import { resolveAozoraEditionByXhtmlUrl } from "../lib/aozora-edition.ts";
+import { resolveAozoraEditionByXhtmlUrl, validateAozoraCatalogUrl } from "../lib/aozora-edition.ts";
 import {
   classifyAozoraCommercialRights,
   createAozoraCommercialRightsSnapshot,
@@ -56,6 +56,57 @@ test("missing or conflicting flags and non-single-author roles remain B", () => 
   assert.equal(classifyAozoraCommercialRights(fixture({ catalogIssues: ["work_identity_conflict"] })).classification, "B");
 });
 
+test("official direct-ID XHTML URLs require matching catalog card and contributor IDs", () => {
+  const cardUrl = "https://www.aozora.gr.jp/cards/000311/card1950.html";
+  const personIds = ["000311"];
+  const directUrl = "https://www.aozora.gr.jp/cards/000311/files/1950.html";
+  assert.equal(validateAozoraCatalogUrl(directUrl, "001950", "xhtml", { cardUrl, personIds }), directUrl);
+
+  for (const value of [
+    "http://www.aozora.gr.jp/cards/000311/files/1950.html",
+    "https://www.aozora.gr.jp.evil.example/cards/000311/files/1950.html",
+    "https://user@www.aozora.gr.jp/cards/000311/files/1950.html",
+    "https://www.aozora.gr.jp:8443/cards/000311/files/1950.html",
+    `${directUrl}?`,
+    `${directUrl}#`,
+    "https://www.aozora.gr.jp/cards/000311/files/../files/1950.html",
+    "https://www.aozora.gr.jp/cards/000311/files/%31%39%35%30.html",
+  ]) {
+    assert.equal(validateAozoraCatalogUrl(value, "001950", "xhtml", { cardUrl, personIds }), null, value);
+  }
+  assert.equal(validateAozoraCatalogUrl(directUrl, "1951", "xhtml", { cardUrl, personIds }), null);
+  assert.equal(validateAozoraCatalogUrl(directUrl.replace("000311/files", "000312/files"), "1950", "xhtml", { cardUrl, personIds }), null);
+  assert.equal(validateAozoraCatalogUrl(directUrl, "1950", "xhtml", { cardUrl, personIds: ["000312"] }), null);
+  assert.equal(validateAozoraCatalogUrl(directUrl, "1950", "xhtml"), null);
+  assert.equal(validateAozoraCatalogUrl("https://www.aozora.gr.jp/cards/000148/files/799_14972.html", "799", "xhtml"),
+    "https://www.aozora.gr.jp/cards/000148/files/799_14972.html");
+  const directWork = fixture({ id: "1950", cardUrl, xhtmlUrl: directUrl,
+    textUrl: "https://www.aozora.gr.jp/cards/000311/files/1950_ruby.zip",
+    contributors: [{ ...fixture().contributors[0], personIds }],
+  });
+  assert.equal(classifyAozoraCommercialRights(directWork).classification, "A");
+  assert.equal(classifyAozoraCommercialRights({ ...directWork,
+    contributors: [{ ...directWork.contributors[0], personIds: ["000312"] }],
+  }).classification, "B");
+});
+
+test("an allowed direct-ID XHTML URL does not hide a missing text distribution URL", () => {
+  const cardUrl = "https://www.aozora.gr.jp/cards/000148/card790.html";
+  const directUrl = "https://www.aozora.gr.jp/cards/000148/files/790.html";
+  const directWork = fixture({
+    id: "000790",
+    author: "夏目 漱石",
+    cardUrl,
+    textUrl: "",
+    xhtmlUrl: directUrl,
+    contributors: [{ name: "夏目 漱石", role: "著者", personIds: ["000148"], copyrightFlags: ["なし"], missingCopyrightFlagRows: 0 }],
+  });
+  assert.equal(validateAozoraCatalogUrl(directUrl, directWork.id, "xhtml", { cardUrl, personIds: ["000148"] }), directUrl);
+  const result = classifyAozoraCommercialRights(directWork);
+  assert.equal(result.classification, "B");
+  assert.deepEqual(result.reasons, ["official_source_url_invalid"]);
+});
+
 test("catalog-wide digest refresh does not change per-work rights facts", () => {
   const first = createAozoraCommercialRightsSnapshot(fixture(), catalogAudit);
   const second = createAozoraCommercialRightsSnapshot(fixture(), {
@@ -73,7 +124,7 @@ test("selected official XHTML bytes are hashed exactly and unrelated catalog dig
     "作品著作権フラグ", "人物ID", "人物著作権フラグ"];
   const values = ["799", "夢十夜", "夏目", "漱石", "著者", "なつめ", "そうせき", "ゆめじゅうや", "ゆめじゅうや",
     "https://www.aozora.gr.jp/cards/000148/card799.html", "https://www.aozora.gr.jp/cards/000148/files/799_ruby_14972.zip",
-    "https://www.aozora.gr.jp/cards/000148/files/799_14972.html", "初出", "底本", "出版社", "入力者", "校正者", "なし", "000148", "なし"];
+    "https://www.aozora.gr.jp/cards/000148/files/799.html", "初出", "底本", "出版社", "入力者", "校正者", "なし", "000148", "なし"];
   const csvCell = (value) => `"${String(value).replaceAll('"', '""')}"`;
   const archive = new JSZip();
   archive.file("catalog.csv", [headers.map(csvCell).join(","), values.map(csvCell).join(",")].join("\n"));

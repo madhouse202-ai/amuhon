@@ -81,6 +81,14 @@ function reviewPackageFor(works, hashes) {
   });
 }
 
+test("classification packages without a matching classifier and URL-validator runtime are not reusable", () => {
+  const reviewPackage = reviewPackageFor([fixtureWork()], new Map([["000799", "b".repeat(64)]]));
+  assert.ok(reviewPackage.classificationRuntime?.urlValidationVersion);
+  const legacyPackage = structuredClone(reviewPackage);
+  delete legacyPackage.classificationRuntime;
+  assert.throws(() => createAozoraRightsBatchReviewPackage(legacyPackage, policyDraft), /rights_batch_input_invalid/);
+});
+
 function approvalFor(batchPackage, approvedWorkIds = batchPackage.selection.proposedWorkIds) {
   const template = createAozoraRightsBatchApprovalTemplate(batchPackage);
   return {

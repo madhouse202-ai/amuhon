@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { validateAozoraCatalogUrl, type AozoraRightsCatalogWork, type VerifiedAozoraWork } from "./aozora-edition.ts";
 import { createAozoraRightsWorkFacts, calculateAozoraRightsWorkFactsSha256 } from "./aozora-rights-policy.ts";
 import { AOZORA_ATTRIBUTION_NOTICE } from "./aozora-commercial-rights.ts";
+import { getAozoraClassificationRuntime, isCurrentAozoraClassificationRuntime } from "./aozora-classification-runtime.ts";
+
+export { AOZORA_RIGHTS_REVIEW_CLASSIFIER_VERSION } from "./aozora-classification-runtime.ts";
 
 export type RightsScreeningClass = "candidate_pending_human_review" | "B" | "C";
 
@@ -39,6 +42,7 @@ export type AozoraRightsReviewPackageWork = {
 
 export type AozoraRightsReviewPackage = {
   schema: "amuhon-aozora-rights-review/v1";
+  classificationRuntime: ReturnType<typeof getAozoraClassificationRuntime>;
   catalog: { url: string; fetchedAt: string; sha256: string; workCount: number };
   screeningCounts: { candidate_pending_human_review: number; B: number; C: number };
   selection: { limit: number; selectedIds: string[]; rule: string; sha256: string };
@@ -82,7 +86,10 @@ export function classifyAozoraRightsWork(work: AozoraRightsCatalogWork): AozoraR
   if (work.sourceMetadataConflicts.length > 0) reasons.push("bibliographic_metadata_conflict");
   if (!work.title || !validateAozoraCatalogUrl(work.cardUrl, work.id, "card") ||
       !validateAozoraCatalogUrl(work.textUrl, work.id, "text") ||
-      !validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml")) {
+      !validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml", {
+        cardUrl: work.cardUrl,
+        personIds: work.contributors.flatMap((person) => person.personIds),
+      })) {
     reasons.push("official_source_urls_or_title_incomplete");
   }
 
@@ -240,6 +247,7 @@ export function createAozoraRightsReviewPackage(input: {
   });
   const payload: Omit<AozoraRightsReviewPackage, "packageSha256"> = {
     schema: "amuhon-aozora-rights-review/v1",
+    classificationRuntime: getAozoraClassificationRuntime(),
     catalog: { url: input.catalogUrl, fetchedAt: input.fetchedAt, sha256: input.catalogSha256, workCount: input.catalogWorks.length },
     screeningCounts: classifyAozoraCatalog(input.catalogWorks),
     selection: {
@@ -304,6 +312,7 @@ export function createAozoraRightsBatchReviewPackage(
   policy: AozoraRightsPolicy,
 ): AozoraRightsBatchReviewPackage {
   if (!sourceReviewPackage || sourceReviewPackage.schema !== "amuhon-aozora-rights-review/v1" ||
+      !isCurrentAozoraClassificationRuntime(sourceReviewPackage.classificationRuntime) ||
       calculateReviewPackageSha256(sourceReviewPackage) !== sourceReviewPackage.packageSha256 ||
       !policy || policy.schema !== "amuhon-aozora-rights-policy/v1" || !policyDefinitionValid(policy) ||
       !["draft", "active", "suspended"].includes(policy.status) ||
@@ -425,6 +434,7 @@ export function validateAozoraRightsBatchApproval(
   policy: AozoraRightsPolicy,
 ): { approvedWorks: AozoraRightsBatchReviewPackage["works"]; checkedBy: string; checkedAt: string; reviewBasis: string; permissionConditions: string } {
   if (!batchPackage || batchPackage.schema !== "amuhon-aozora-rights-batch-review/v1" ||
+      !isCurrentAozoraClassificationRuntime(batchPackage.sourceReviewPackage?.classificationRuntime) ||
       calculateAozoraRightsBatchPackageSha256(batchPackage) !== batchPackage.packageSha256 ||
       !approval || approval.schema !== "amuhon-aozora-rights-batch-approval/v1" ||
       !policy || policy.schema !== "amuhon-aozora-rights-policy/v1" ||

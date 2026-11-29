@@ -1,9 +1,13 @@
+import { createHash } from "node:crypto";
 import { validateAozoraCatalogUrl, type AozoraRightsCatalogWork } from "./aozora-edition.ts";
 import { type AozoraCommercialRightsClass, type AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import { calculateAozoraRightsWorkFactsSha256, getCurrentAozoraRightsPolicyBinding } from "./aozora-rights-policy.ts";
+import { getAozoraClassificationRuntime } from "./aozora-classification-runtime.ts";
+import cohortCriteriaDefinition from "../data/aozora-author-cohort-criteria-v1.json" with { type: "json" };
 
 export { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 export type { AozoraCommercialRightsClass, AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
+export { AOZORA_COMMERCIAL_RIGHTS_CLASSIFIER_VERSION } from "./aozora-classification-runtime.ts";
 
 const AUTHOR_ROLES = new Set(["著者", "作者", "原著者"]);
 
@@ -44,7 +48,10 @@ export function classifyAozoraCommercialRights(work: AozoraRightsCatalogWork): {
   if (work.sourceMetadataConflicts.length > 0) reasons.push("source_metadata_conflict");
   if (!validateAozoraCatalogUrl(work.cardUrl, work.id, "card") ||
       !validateAozoraCatalogUrl(work.textUrl, work.id, "text") ||
-      !validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml")) {
+      !validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml", {
+        cardUrl: work.cardUrl,
+        personIds: work.contributors.flatMap((person) => person.personIds),
+      })) {
     reasons.push("official_source_url_invalid");
   }
   return reasons.length === 0
@@ -66,6 +73,11 @@ export function createAozoraCommercialRightsSnapshot(
     catalogSha256: catalog.sha256,
     policy: getCurrentAozoraRightsPolicyBinding(),
     workFactsSha256: calculateAozoraRightsWorkFactsSha256(work),
+    classificationRuntime: getAozoraClassificationRuntime(),
+    cohortCriteria: {
+      version: cohortCriteriaDefinition.version,
+      sha256: createAozoraAuthorCohortCriteriaHash(cohortCriteriaDefinition),
+    },
     workCopyrightFlags: [...work.workCopyrightFlags],
     missingWorkCopyrightFlagRows: work.missingWorkCopyrightFlagRows,
     catalogPersonCopyrightFlags: [...work.catalogPersonCopyrightFlags],
@@ -84,6 +96,18 @@ export function createAozoraCommercialRightsSnapshot(
   };
 }
 
+function createAozoraAuthorCohortCriteriaHash(value: unknown): string {
+  const stableJson = (item: unknown): string => {
+    if (Array.isArray(item)) return `[${item.map(stableJson).join(",")}]`;
+    if (item && typeof item === "object") {
+      const entries = Object.entries(item as Record<string, unknown>).sort(([left], [right]) => left.localeCompare(right));
+      return `{${entries.map(([key, child]) => `${JSON.stringify(key)}:${stableJson(child)}`).join(",")}}`;
+    }
+    return JSON.stringify(item);
+  };
+  return createHash("sha256").update(stableJson(value)).digest("hex");
+}
+
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value && typeof value === "object") {
@@ -98,9 +122,13 @@ export function sameAozoraRightsFacts(
   left: AozoraCommercialRightsSnapshot,
   right: AozoraCommercialRightsSnapshot,
 ): boolean {
+  const legacySnapshot = (value: AozoraCommercialRightsSnapshot) =>
+    value.classificationRuntime === undefined && value.cohortCriteria === undefined;
   const withoutCatalogAudit = (value: AozoraCommercialRightsSnapshot) => {
+    const ignoreLifecycleMetadata = legacySnapshot(left) || legacySnapshot(right);
     return Object.fromEntries(Object.entries(value).filter(([key]) =>
-      key !== "catalogFetchedAt" && key !== "catalogSha256"));
+      key !== "catalogFetchedAt" && key !== "catalogSha256" &&
+      (!ignoreLifecycleMetadata || (key !== "classificationRuntime" && key !== "cohortCriteria"))));
   };
   return stableJson(withoutCatalogAudit(left)) === stableJson(withoutCatalogAudit(right));
 }

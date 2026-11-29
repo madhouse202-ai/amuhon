@@ -1,7 +1,16 @@
 import { compareJapaneseReadings, getAvailableGojuonLetters, getGojuonIndexLetter, GOJUON_LETTERS } from "../../../lib/kana-index.ts";
 import { resolveAozoraRightsCatalog, type AozoraCatalogContributor, type AozoraRightsCatalogWork } from "../../../lib/aozora-edition.ts";
+import authorSearchAliases from "../../../data/aozora-author-search-aliases-v1.json" with { type: "json" };
+import {
+  buildAozoraAuthorSearchIndex,
+  findAozoraAuthorIdsForQuery,
+  normalizeAozoraPersonId,
+  normalizeAuthorSearchTerm,
+  type AozoraAuthorSearchAliasEntry,
+} from "../../../lib/aozora-author-search.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
 import { filterAozoraWorksByApprovedScope } from "../../../lib/aozora-rights-scope.ts";
+import { classifyAozoraCommercialRights, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
 import {
   getCurrentAozoraRightsPolicyBinding,
   isCurrentAozoraRightsPolicyReady,
@@ -9,9 +18,10 @@ import {
 } from "../../../lib/aozora-rights-policy.ts";
 
 type Work = AozoraRightsCatalogWork;
-type WorkContributor = Pick<AozoraCatalogContributor, "name" | "role" | "reading">;
+type WorkContributor = Pick<AozoraCatalogContributor, "name" | "role" | "reading" | "personIds">;
 
 type AuthorShelf = {
+  personId: string;
   author: string;
   workCount: number;
   sampleTitles: string[];
@@ -64,35 +74,47 @@ function workAuthors(work: Work): WorkContributor[] {
   // Older catalog exports do not include a role column. In that format the
   // existing 姓/名 pair is the author field, so retain the legacy behavior.
   return work.contributors.length === 0 && work.author
-    ? [{ name: work.author, role: "著者", reading: "" }]
+    ? [{ name: work.author, role: "著者", reading: "", personIds: [] }]
     : [];
 }
 
 function buildAuthorEntries(catalog: Work[]): Array<AuthorShelf & { reading: string }> {
-  const grouped = new Map<string, { works: Work[]; reading: string }>();
+  const grouped = new Map<string, { author: string; works: Map<string, Work>; reading: string }>();
   for (const work of catalog) {
     for (const person of workAuthors(work)) {
       const author = person.name.trim();
       if (!author) continue;
-      const entry = grouped.get(author) ?? { works: [], reading: person.reading };
-      if (!entry.works.some((item) => item.id === work.id)) entry.works.push(work);
-      if (!entry.reading && person.reading) entry.reading = person.reading;
-      grouped.set(author, entry);
+      for (const rawPersonId of person.personIds) {
+        const personId = normalizeAozoraPersonId(rawPersonId);
+        if (!personId) continue;
+        const entry = grouped.get(personId) ?? { author, works: new Map<string, Work>(), reading: person.reading };
+        entry.works.set(work.id, work);
+        if (!entry.reading && person.reading) entry.reading = person.reading;
+        grouped.set(personId, entry);
+      }
     }
   }
 
-  return [...grouped.entries()]
-    .map(([author, entry]) => ({
-      author,
+  return [...grouped.entries()].map(([personId, entry]) => ({
+      personId,
+      author: entry.author,
       reading: entry.reading,
-      workCount: entry.works.length,
-      sampleTitles: entry.works.slice(0, AUTHOR_SAMPLE_TITLE_LIMIT).map((work) => work.title),
+      workCount: entry.works.size,
+      sampleTitles: [...entry.works.values()].slice(0, AUTHOR_SAMPLE_TITLE_LIMIT).map((work) => work.title),
     }))
     .sort((left, right) => compareJapaneseReadings(left.reading, right.reading) || left.author.localeCompare(right.author, "ja"));
 }
 
 function publicAuthorEntry(entry: AuthorShelf & { reading: string }): AuthorShelf {
-  return { author: entry.author, workCount: entry.workCount, sampleTitles: entry.sampleTitles };
+  return { personId: entry.personId, author: entry.author, workCount: entry.workCount, sampleTitles: entry.sampleTitles };
+}
+
+function authorAliasEntries(): AozoraAuthorSearchAliasEntry[] {
+  const data = authorSearchAliases as { schema?: unknown; entries?: unknown };
+  if (data.schema !== "amuhon-aozora-author-search-aliases/v1" || !Array.isArray(data.entries)) {
+    throw new Error("author_search_alias_registry_invalid");
+  }
+  return data.entries as AozoraAuthorSearchAliasEntry[];
 }
 
 function uniqueWorks(works: Work[]): Work[] {
@@ -145,7 +167,28 @@ async function loadSellableCatalog(): Promise<{ ready: boolean; works: Work[] }>
   const scope = parseAozoraSellableWorkFacts(approval.data.works);
   if (!scope) throw new Error("rights_scope_response_invalid");
   const catalog = await resolveAozoraRightsCatalog();
-  return { ready: true, works: filterAozoraWorksByApprovedScope(catalog.works, scope) };
+  const cohortCandidates = catalog.works.filter((work) => classifyAozoraCommercialRights(work).classification === "A").map((work) => ({
+    id: work.id,
+    title: work.title,
+    author: work.author,
+    cardUrl: work.cardUrl,
+    textUrl: work.textUrl,
+    xhtmlUrl: work.xhtmlUrl,
+    contributors: work.contributors.map(({ name, role }) => ({ name, role })),
+    sourceMetadata: work.sourceMetadata,
+    catalogRights: createAozoraCommercialRightsSnapshot(work, { fetchedAt: catalog.fetchedAt, sha256: catalog.sha256 }),
+  }));
+  const cohortResult = await callOrderRpc(config, "get_amuhon_aozora_author_cohort_sellable_work_facts_v1", {
+    p_works: cohortCandidates,
+  });
+  const cohortFacts = cohortResult.data?.works;
+  if (!cohortResult.ok || cohortResult.data?.ready !== true || !Array.isArray(cohortFacts)) throw new Error("author_cohort_rights_unavailable");
+  const cohortScope = parseAozoraSellableWorkFacts(cohortFacts);
+  if (!cohortScope) throw new Error("author_cohort_rights_response_invalid");
+  const combined = new Map<string, { workId: string; factsSha256: string }>();
+  for (const entry of scope) combined.set(entry.workId, entry);
+  for (const entry of cohortScope) combined.set(entry.workId, entry);
+  return { ready: true, works: filterAozoraWorksByApprovedScope(catalog.works, [...combined.values()]) };
 }
 
 export async function GET(request: Request) {
@@ -220,17 +263,33 @@ export async function GET(request: Request) {
     }
 
     if (!query && browse === "author") {
-      const author = searchParams.get("author")?.trim() ?? "";
+      const requestedPersonId = searchParams.get("personId");
+      const legacyAuthor = searchParams.get("author")?.trim() ?? "";
       const offset = parseOffset(searchParams.get("offset"));
-      if (!author || author.length > 120 || offset === null) {
+      if ((!requestedPersonId && !legacyAuthor) || legacyAuthor.length > 120 || offset === null ||
+          (requestedPersonId !== null && !normalizeAozoraPersonId(requestedPersonId))) {
         return Response.json({ error: "作家の作品を読み込めませんでした。" }, { status: 400 });
       }
 
-      const authorWorks = catalog.filter((work) => workAuthors(work).some((person) => person.name === author));
+      let personId = requestedPersonId ? normalizeAozoraPersonId(requestedPersonId) : null;
+      if (!personId) {
+        const exactMatches = buildAozoraAuthorSearchIndex(catalog, authorAliasEntries())
+          .get(normalizeAuthorSearchTerm(legacyAuthor)) ?? new Set<string>();
+        if (exactMatches.size > 1) return Response.json({ error: "作家を特定できませんでした。人物候補から選び直してください。" }, { status: 409 });
+        personId = [...exactMatches][0] ?? null;
+      }
+      const authorEntry = buildAuthorEntries(catalog).find((entry) => entry.personId === personId);
+      if (!personId || !authorEntry) {
+        return Response.json({ error: "作家の作品を読み込めませんでした。" }, { status: 404 });
+      }
+      const authorWorks = catalog.filter((work) => workAuthors(work).some((person) =>
+        person.personIds.some((id) => normalizeAozoraPersonId(id) === personId),
+      ));
       const works = authorWorks.slice(offset, offset + AUTHOR_WORK_PAGE_SIZE);
       const nextOffset = offset + works.length;
       return Response.json({
-        author,
+        personId,
+        author: authorEntry.author,
         works: works.map(toPublicWork),
         total: authorWorks.length,
         nextOffset,
@@ -249,30 +308,27 @@ export async function GET(request: Request) {
      * すべて同じ検索結果になる。
      */
 
-    const normalizedQuery =
-      query
-        .toLowerCase()
-        .replace(/\s+/g, "");
+    const normalizedQuery = normalizeAuthorSearchTerm(query);
+    const authorSearchIndex = buildAozoraAuthorSearchIndex(catalog, authorAliasEntries());
+    const matchingAuthorIds = findAozoraAuthorIdsForQuery(authorSearchIndex, query);
 
     const results = catalog
       .filter((work) => {
-        const title =
-          work.title
-            .toLowerCase()
-            .replace(/\s+/g, "");
-
-        const author =
-          work.author
-            .toLowerCase()
-            .replace(/\s+/g, "");
+        const title = normalizeAuthorSearchTerm(work.title);
+        const author = normalizeAuthorSearchTerm(work.author);
         const contributorMatch = work.contributors.some((person) =>
-          person.name.toLowerCase().replace(/\s+/g, "").includes(normalizedQuery),
+          normalizeAuthorSearchTerm(person.name).includes(normalizedQuery) ||
+          normalizeAuthorSearchTerm(person.reading).includes(normalizedQuery),
+        );
+        const authorIdMatch = work.contributors.some((person) => isAuthorRole(person.role) &&
+          person.personIds.some((id) => matchingAuthorIds.has(normalizeAozoraPersonId(id) ?? "")),
         );
 
         return (
           title.includes(normalizedQuery) ||
           author.includes(normalizedQuery) ||
-          contributorMatch
+          contributorMatch ||
+          authorIdMatch
         );
       })
       .slice(0, 30);

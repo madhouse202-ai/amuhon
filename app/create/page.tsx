@@ -12,7 +12,7 @@ import { calculateFinishedBookLayout } from "@/lib/book-layout";
 type WorkContributor = { name: string; role: string; reading?: string };
 type Work = Omit<BookWork, "contributors"> & { contributors?: WorkContributor[] };
 type PageEstimate = { status: "idle" | "loading" | "ready" | "error"; pages?: number };
-type AuthorShelf = { author: string; workCount: number; sampleTitles: string[] };
+type AuthorShelf = { personId: string; author: string; workCount: number; sampleTitles: string[] };
 type ListPage = { nextOffset: number; hasMore: boolean };
 
 function KanaIndex({
@@ -310,6 +310,7 @@ export default function CreatePage() {
   const [workAvailableLetters, setWorkAvailableLetters] = useState<string[]>([]);
   const authorListRequestIdRef = useRef(0);
   const workListRequestIdRef = useRef(0);
+  const [activeAuthorId, setActiveAuthorId] = useState("");
   const [activeAuthor, setActiveAuthor] = useState("");
   const [authorWorks, setAuthorWorks] = useState<Work[]>([]);
   const [authorOffset, setAuthorOffset] = useState(0);
@@ -434,12 +435,12 @@ export default function CreatePage() {
     void requestWorkList(0, false, letter);
   }, [requestWorkList]);
 
-  const requestAuthorWorks = useCallback(async (author: string, offset = 0, append = false) => {
+  const requestAuthorWorks = useCallback(async (personId: string, offset = 0, append = false) => {
     const requestId = ++authorRequestIdRef.current;
     setAuthorError("");
     setIsLoadingAuthorWorks(true);
     try {
-      const params = new URLSearchParams({ browse: "author", author, offset: String(offset) });
+      const params = new URLSearchParams({ browse: "author", personId, offset: String(offset) });
       const response = await fetch(`/api/works?${params.toString()}`, { cache: "no-store" });
       if (!response.ok) throw new Error("author_unavailable");
       const result = await response.json() as { works?: unknown; nextOffset?: unknown; hasMore?: unknown };
@@ -805,13 +806,14 @@ export default function CreatePage() {
                     {authorShelves.map((shelf) => (
                       <button
                           type="button"
-                          key={shelf.author}
+                          key={shelf.personId}
                           onClick={() => {
+                            setActiveAuthorId(shelf.personId);
                             setActiveAuthor(shelf.author);
                             setAuthorWorks([]);
                             setAuthorOffset(0);
                             setShelfMode("author-works");
-                            void requestAuthorWorks(shelf.author);
+                            void requestAuthorWorks(shelf.personId);
                           }}
                           className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:bg-stone-50"
                         ><span className="min-w-0"><strong className="block break-words">{shelf.author}</strong><span className="mt-1 block text-sm text-stone-600">{shelf.workCount}作品 · {shelf.sampleTitles.slice(0, 2).join("・")}</span></span><span aria-hidden="true" className="text-xl">›</span></button>
@@ -848,13 +850,13 @@ export default function CreatePage() {
                   {authorError && (
                     <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-5 text-red-900" role="alert">
                       <p>{authorError}</p>
-                      <button type="button" onClick={() => void requestAuthorWorks(activeAuthor)} className="mt-3 min-h-11 rounded-lg border border-red-300 px-4 py-2">もう一度読み込む</button>
+                      <button type="button" onClick={() => void requestAuthorWorks(activeAuthorId)} className="mt-3 min-h-11 rounded-lg border border-red-300 px-4 py-2">もう一度読み込む</button>
                     </div>
                   )}
                   {!isLoadingAuthorWorks && !authorError && authorWorks.length === 0 && <p className="mt-4 text-stone-600">この作家の作品は見つかりませんでした。</p>}
                   <div className="mt-4 grid gap-3">{authorWorks.map(renderWorkCard)}</div>
                   {authorHasMore && (
-                    <button type="button" onClick={() => void requestAuthorWorks(activeAuthor, authorOffset, true)} disabled={isLoadingAuthorWorks} className="mt-4 min-h-11 rounded-lg border border-stone-300 bg-white px-4 py-2 disabled:opacity-50">
+                    <button type="button" onClick={() => void requestAuthorWorks(activeAuthorId, authorOffset, true)} disabled={isLoadingAuthorWorks} className="mt-4 min-h-11 rounded-lg border border-stone-300 bg-white px-4 py-2 disabled:opacity-50">
                       {isLoadingAuthorWorks ? "読み込み中…" : "この作家の作品をもっと見る"}
                     </button>
                   )}

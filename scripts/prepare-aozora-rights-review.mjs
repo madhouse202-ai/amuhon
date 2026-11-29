@@ -12,6 +12,7 @@ import {
   createAozoraRightsBatchReviewPackage,
 } from "../lib/aozora-rights-review.ts";
 import { resolveAozoraRightsCatalog, resolveAozoraWorkEditions } from "../lib/aozora-edition.ts";
+import { getAozoraClassificationRuntime } from "../lib/aozora-classification-runtime.ts";
 
 const CATALOG_URL = "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip";
 const REGRESSION_IDS = ["000042", "000799", "001927"];
@@ -94,10 +95,11 @@ async function main() {
   if (options.help) return usage();
 
   const [snapshot, policy] = await Promise.all([
-    resolveAozoraRightsCatalog(),
+    resolveAozoraRightsCatalog(fetch, true),
     readFile(POLICY_PATH, "utf8").then((value) => JSON.parse(value)),
   ]);
   const candidates = snapshot.works.filter(isAozoraRightsBatchCandidate).sort((a, b) => compareIds(a.id, b.id));
+  const classificationRuntime = getAozoraClassificationRuntime();
   const candidateById = new Map(candidates.map((work) => [work.id, work]));
   const selectedIds = [];
   for (const id of REGRESSION_IDS) if (candidateById.has(id) && selectedIds.length < options.limit) selectedIds.push(id);
@@ -143,6 +145,7 @@ async function main() {
   const allRows = [[
     "カタログ取得日時", "カタログCSV SHA-256", "作品ID", "作品名", "読み", "著者表示", "CSV段階分類（版未取得）", "分類理由", "作品著作権フラグ", "人物著作権フラグ",
     "関係者・役割・人物フラグ",
+    "分類器バージョン", "審査分類器バージョン", "URL検証バージョン", "分類ルールSHA-256",
     "図書カードURL", "テキスト配布URL", "XHTML URL", "底本", "底本出版社", "初出", "入力者", "校正者", "CSV行数", "人手確認項目",
   ]];
   for (const work of snapshot.works) {
@@ -151,6 +154,8 @@ async function main() {
       snapshot.fetchedAt, snapshot.sha256, work.id, work.title, work.titleReading || work.sortReading, work.author, screening.classification,
       screening.reasons.join("; "), work.workCopyrightFlags, work.catalogPersonCopyrightFlags,
       work.contributors.map(({ name, role, personIds, copyrightFlags }) => ({ name, role, personIds, copyrightFlags })),
+      classificationRuntime.commercialRightsClassifierVersion, classificationRuntime.rightsReviewClassifierVersion,
+      classificationRuntime.urlValidationVersion, classificationRuntime.rulesSha256,
       work.cardUrl, work.textUrl, work.xhtmlUrl, work.sourceMetadata.baseText, work.sourceMetadata.basePublisher,
       work.sourceMetadata.firstPublication, work.sourceMetadata.inputter, work.sourceMetadata.proofreader,
       String(work.catalogRowCount), screening.manualChecks.join("; "),

@@ -49,16 +49,11 @@ function storedWorkMatchesCurrentCatalog(stored: Record<string, unknown>, curren
   const storedRights = stored.catalogRights;
   if (!isRecord(storedRights) || storedRights.schema !== "amuhon-aozora-commercial-rights/v1" ||
       storedRights.classification !== "A" || stored.sourceSha256 !== current.sourceSha256) return false;
-  const storedFacts = Object.fromEntries(Object.entries(storedRights).filter(([key]) =>
-    key !== "catalogFetchedAt" && key !== "catalogSha256"));
-  const currentFacts = Object.fromEntries(Object.entries(current.catalogRights).filter(([key]) =>
-    key !== "catalogFetchedAt" && key !== "catalogSha256"));
   return stored.id === current.id && stored.title === current.title && stored.author === current.author &&
     stored.cardUrl === current.cardUrl && stored.textUrl === current.textUrl && stored.xhtmlUrl === current.xhtmlUrl &&
     stableJson(stored.contributors) === stableJson(current.contributors) &&
     stableJson(stored.sourceMetadata) === stableJson(current.sourceMetadata) &&
-    sameAozoraRightsFacts(storedRights as unknown as typeof current.catalogRights, current.catalogRights) &&
-    stableJson(storedFacts) === stableJson(currentFacts);
+    sameAozoraRightsFacts(storedRights as unknown as typeof current.catalogRights, current.catalogRights);
 }
 
 async function readTrustedCheckoutHosts(supabase: NonNullable<ReturnType<typeof getSupabaseServerConfig>>) {

@@ -195,6 +195,12 @@ export async function POST(request: Request) {
     if (rightsWorks.some((work) => work.catalogRights?.classification !== "A")) {
       return errorResponse("選択した作品は現在の公式情報で利用可と確認できません。注文内容は保存されていません。", 409);
     }
+    const cohortFacts = await callOrderRpc(rightsConfig, "record_amuhon_aozora_author_cohort_work_facts_v1", {
+      p_works: rightsWorks,
+    });
+    if (!cohortFacts.ok || cohortFacts.data?.ready !== true || !Array.isArray(cohortFacts.data.recorded)) {
+      return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
+    }
     const rights = await callOrderRpc(rightsConfig, "check_amuhon_works_commercial_rights_v1", {
       p_works: rightsWorks,
     });

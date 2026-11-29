@@ -1,0 +1,30 @@
+{
+  "schema": "amuhon-aozora-author-cohort-criteria/v1",
+  "criteriaId": "AMUHON-AOZORA-AUTHOR-COHORT",
+  "version": "1.0.0",
+  "status": "draft",
+  "description": "作家単位で適用範囲を審査し、各作品を公式カタログ情報から機械分類するための未承認基準。権利の法的判断を自動化しない。",
+  "machineRules": {
+    "requiredWorkCopyrightFlags": ["なし"],
+    "requiredPersonCopyrightFlags": ["なし"],
+    "requiredAuthorRoles": ["著者", "作者", "原著者"],
+    "initialScope": "single-person-single-author-only",
+    "allowTranslations": false,
+    "allowAdaptations": false,
+    "allowJointAuthorship": false,
+    "unknownOrConflictingFacts": "hold",
+    "copyrightPresent": "exclude",
+    "automaticNewWorks": false
+  },
+  "humanReviewRequired": [
+    "対象作家・作品の国内著作物性、原作性、保護期間と経過措置",
+    "翻訳・翻案・共同著作・外国著作物・第三者素材・編集部分の有無と範囲",
+    "青空文庫の利用条件および製本時の出典表示条件",
+    "この基準を新規作品へ継続適用できる範囲"
+  ],
+  "references": [
+    "https://www.aozora.gr.jp/guide/kijyunn.html",
+    "https://www.aozora.gr.jp/soramoyou/soramoyou2023.html"
+  ],
+  "note": "status=draft のため、どの作品もこの定義だけで販売可能にはならない。承認者・法務確認者・日時・根拠は実際の確認後にのみ記録する。"
+}

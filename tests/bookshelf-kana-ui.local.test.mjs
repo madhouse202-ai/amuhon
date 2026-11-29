@@ -49,6 +49,7 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
     for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
       const page = await browser.newPage({ viewport });
       const requestedLists = [];
+      const requestedAuthorIds = [];
       await page.route("**/api/works**", async (route) => {
         const url = new URL(route.request().url());
         const browse = url.searchParams.get("browse");
@@ -57,14 +58,15 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
           await route.fulfill({ json: { authors: [], works: [translatorWork, longNameWork] } });
         } else if (browse === "authors") {
           requestedLists.push({ browse, letter });
-          const authors = letter === "も" ? [{ author: "茂木 一郎", workCount: 1, sampleTitles: ["桃太郎"] }] : [{ author: "小泉 八雲", workCount: 1, sampleTitles: ["おしどり"] }];
+          const authors = letter === "も" ? [{ personId: "000999", author: "茂木 一郎", workCount: 1, sampleTitles: ["桃太郎"] }] : [{ personId: "000311", author: "小泉 八雲", workCount: 1, sampleTitles: ["おしどり"] }];
           await route.fulfill({ json: { authors, total: authors.length, nextOffset: authors.length, hasMore: false, availableLetters: ["こ", "も"] } });
         } else if (browse === "works") {
           requestedLists.push({ browse, letter });
           const works = letter === "も" ? [indexedWork] : [translatorWork];
           await route.fulfill({ json: { works, total: works.length, nextOffset: works.length, hasMore: false, availableLetters: ["こ", "も"] } });
         } else if (browse === "author") {
-          await route.fulfill({ json: { author: url.searchParams.get("author"), works: [indexedWork], total: 1, nextOffset: 1, hasMore: false } });
+          requestedAuthorIds.push(url.searchParams.get("personId"));
+          await route.fulfill({ json: { personId: url.searchParams.get("personId"), author: "茂木 一郎", works: [indexedWork], total: 1, nextOffset: 1, hasMore: false } });
         } else if (url.searchParams.has("q")) {
           await route.fulfill({ json: { works: [translatorWork] } });
         } else {
@@ -115,6 +117,7 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
       });
       assert.equal(await authorHeading.evaluate((element) => document.activeElement === element), true,
         "author result heading receives focus after loading for keyboard users");
+      assert.deepEqual(requestedAuthorIds, ["000999"], "author work requests use the official person ID");
 
       await page.getByRole("button", { name: "作品一覧", exact: true }).click();
       const unavailableWorkKana = page.getByRole("button", { name: "あから始まる作品一覧" });

@@ -76,7 +76,11 @@ const catalogZip = await (async () => {
   return archive.generateAsync({ type: "uint8array" });
 })();
 
-async function invoke(mockDraftRpc, { payload = input, rightsApproval = { approved: true, notices: [{ workId: "000015", sourceSha256, conditions: AOZORA_ATTRIBUTION_NOTICE }] } } = {}) {
+async function invoke(mockDraftRpc, {
+  payload = input,
+  rightsApproval = { approved: true, notices: [{ workId: "000015", sourceSha256, conditions: AOZORA_ATTRIBUTION_NOTICE }] },
+  cohortFactsResponse = { ready: true, recorded: [] },
+} = {}) {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
@@ -90,6 +94,9 @@ async function invoke(mockDraftRpc, { payload = input, rightsApproval = { approv
     }
     if (target === "https://www.aozora.gr.jp/cards/000148/files/799_14972.html") {
       return new Response(xhtmlBytes, { status: 200, headers: { "content-type": "application/xhtml+xml; charset=utf-8" } });
+    }
+    if (target.endsWith("/rpc/record_amuhon_aozora_author_cohort_work_facts_v1")) {
+      return Response.json(cohortFactsResponse);
     }
     if (target.endsWith("/rpc/check_amuhon_works_commercial_rights_v1")) {
       return Response.json(rightsApproval);
@@ -251,6 +258,18 @@ test("ledger notice cannot replace the server-computed edition hash", async () =
   }, { rightsApproval: { approved: true, notices: [{ workId: "000015", sourceSha256: "b".repeat(64), conditions: "台帳記録済み条件" }] } });
   assert.equal(response.status, 503);
   assert.equal(draftCalls, 0);
+});
+
+test("cohort facts RPC failure stops order creation before rights approval or draft persistence", async () => {
+  let draftCalls = 0;
+  const { response, calls } = await invoke(async () => {
+    draftCalls += 1;
+    return Response.json({});
+  }, { cohortFactsResponse: { ready: false, recorded: [] } });
+  assert.equal(response.status, 503);
+  assert.equal(draftCalls, 0);
+  assert.equal(calls.some((call) => call.url.endsWith("/rpc/check_amuhon_works_commercial_rights_v1")), false);
+  assert.equal(calls.some((call) => call.url.endsWith("/rpc/create_amuhon_order_draft_with_upload_token")), false);
 });
 
 test("draft or unconfirmed common policy blocks an otherwise valid order before any external lookup", async () => {

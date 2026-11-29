@@ -1,0 +1,15 @@
+{
+  "schema": "amuhon-aozora-author-search-aliases/v1",
+  "entries": [
+    {
+      "personId": "000879",
+      "aliases": ["芥川龍之介"],
+      "readings": ["あくたがわりゅうのすけ"]
+    },
+    {
+      "personId": "000129",
+      "aliases": ["森鷗外"],
+      "readings": ["もりおうがい"]
+    }
+  ]
+}
