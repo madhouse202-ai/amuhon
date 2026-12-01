@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   calculateFinishedBookLayout,
@@ -9,6 +10,7 @@ import {
   SOURCE_WORKS_PER_PAGE,
   splitTextIntoPages,
 } from "../lib/book-layout.ts";
+import { LEGACY_BODY_LAYOUT_VERSION } from "../lib/production.ts";
 
 test("estimates body pages with the same column limits and ruby parent-character counting", () => {
   assert.equal(estimateBodyPageCount("あ".repeat(639)), 1);
@@ -17,6 +19,44 @@ test("estimates body pages with the same column limits and ruby parent-character
 
   const pages = splitTextIntoPages("一段落です。\n\n「会話文です。」\n\n次の段落です。");
   assert.ok(pages.length >= 1);
+});
+
+test("iterative unit appends preserve the pre-change layout for short, punctuated, and multi-paragraph text", () => {
+  const fixtures = [
+    ["short", "春の道を歩く。\n\n「ここで止まらない。」\n\n『句読点、禁則。』｜東京《とうきょう》", "e52d397124faf55e4217d25a57cb116dd63e79d74f3b576880e4488ab37f4e97"],
+    ["kinsoku", "あ".repeat(39) + "、次の列。\n\n「".padEnd(43, "春") + "。終わり」\n\n『句読点、禁則。』", "77cec476f7d00451184c30f8cd2baa64595a48c3f3261fd275d13ccc41b80b44"],
+    ["multiple paragraphs", "第一段落です。｜静かな森《しずかなもり》。\n続く行です。\n\n「会話文、句読点。改行は段落内で処理。」\n\n第三段落です。", "74351cbdf5e6b88b16779e8b10b9772dcf4993194e86373afdb50109124485b5"],
+  ];
+
+  for (const [name, text, expectedHash] of fixtures) {
+    const serializedLayout = JSON.stringify(splitTextIntoPages(text));
+    const actualHash = createHash("sha256").update(serializedLayout).digest("hex");
+    assert.equal(actualHash, expectedHash, `${name} must keep its exact pre-change columns, units, ruby, and order`);
+  }
+
+  const works = fixtures.slice(0, 2).map(([id, text]) => ({ id, title: id, text }));
+  const bodyPageCounts = works.map(({ text }) => splitTextIntoPages(text).length);
+  const layout = calculateFinishedBookLayout(works, bodyPageCounts, LEGACY_BODY_LAYOUT_VERSION);
+  assert.ok(layout);
+  assert.equal(layout.bodyPageCount, bodyPageCounts.reduce((total, count) => total + count, 0));
+});
+
+test("a very long single paragraph is split without argument-spread failure and keeps all characters", () => {
+  const text = "春".repeat(140_640);
+  const pages = splitTextIntoPages(text);
+  const flattenedUnits = pages.flat(2);
+
+  assert.equal(pages.length, 220);
+  assert.equal(flattenedUnits.length, 140_641, "the leading paragraph indent is retained");
+  assert.equal(flattenedUnits.map((unit) => unit.text).join(""), `　${text}`);
+
+  const works = [{ id: "long", title: "長大本文" }];
+  const legacy = calculateFinishedBookLayout(works, [pages.length], LEGACY_BODY_LAYOUT_VERSION);
+  const current = calculateFinishedBookLayout(works, [pages.length]);
+  assert.equal(legacy?.totalPageCount, 232);
+  assert.equal(legacy?.totalPageCount % 8, 0);
+  assert.equal(current?.totalPageCount, 226);
+  assert.equal(current?.totalPageCount % 2, 0);
 });
 
 test("work start page numbers track composition order and body-page counts", () => {
@@ -91,17 +131,17 @@ test("finished-book estimate includes all shared front matter, titles, sources, 
   assert.equal(layout.tocLayout.pages.length, 1);
   assert.equal(layout.sourcePageCount, 1);
   assert.equal(layout.unpaddedPageCount, 12);
-  assert.equal(layout.paddingPageCount, 4);
-  assert.equal(layout.totalPageCount, 16);
+  assert.equal(layout.paddingPageCount, 12);
+  assert.equal(layout.totalPageCount, 24);
 
-  const exactlyAligned = calculateFinishedBookLayout([{ id: "exact", title: "境界作品" }], [3]);
-  const onePageOver = calculateFinishedBookLayout([{ id: "over", title: "境界作品" }], [4]);
-  assert.equal(exactlyAligned?.unpaddedPageCount, 8);
+  const exactlyAligned = calculateFinishedBookLayout([{ id: "exact", title: "境界作品" }], [19]);
+  const onePageOver = calculateFinishedBookLayout([{ id: "over", title: "境界作品" }], [20]);
+  assert.equal(exactlyAligned?.unpaddedPageCount, 24);
   assert.equal(exactlyAligned?.paddingPageCount, 0);
-  assert.equal(exactlyAligned?.totalPageCount, 8);
-  assert.equal(onePageOver?.unpaddedPageCount, 9);
-  assert.equal(onePageOver?.paddingPageCount, 7);
-  assert.equal(onePageOver?.totalPageCount, 16);
+  assert.equal(exactlyAligned?.totalPageCount, 24);
+  assert.equal(onePageOver?.unpaddedPageCount, 25);
+  assert.equal(onePageOver?.paddingPageCount, 1);
+  assert.equal(onePageOver?.totalPageCount, 26);
 });
 
 test("source pages use four works per page and split at the fifth work", () => {
@@ -113,7 +153,7 @@ test("source pages use four works per page and split at the fifth work", () => {
   const fiveWorkLayout = calculateFinishedBookLayout(fiveWorks, [1, 1, 1, 1, 1]);
   assert.equal(fiveWorkLayout?.sourcePageCount, 2);
   assert.equal(fiveWorkLayout?.unpaddedPageCount, 15);
-  assert.equal(fiveWorkLayout?.totalPageCount, 16);
+  assert.equal(fiveWorkLayout?.totalPageCount, 24);
 });
 
 test("long work titles and authors use the real TOC pagination when calculating finished pages", () => {
@@ -133,7 +173,7 @@ test("long work titles and authors use the real TOC pagination when calculating 
 
   assert.ok(shortLayout && longLayout);
   assert.ok(longLayout.tocLayout.pages.length > shortLayout.tocLayout.pages.length);
-  assert.equal(longLayout.totalPageCount % 8, 0);
+  assert.equal(longLayout.totalPageCount % 2, 0);
   assert.equal(longLayout.tocLayout.pages.flat().length, longWorks.length);
 });
 
@@ -153,5 +193,21 @@ test("body-text estimates feed the same finished layout used by /final", () => {
   assert.ok(layout);
   assert.equal(layout.bodyPageCount, splitTextIntoPages(text).length);
   assert.equal(layout.unpaddedPageCount, 5 + bodyPageCount);
-  assert.equal(layout.totalPageCount, Math.ceil((5 + bodyPageCount) / 8) * 8);
+  assert.equal(layout.totalPageCount, Math.max(24, Math.ceil((5 + bodyPageCount) / 2) * 2));
+});
+
+test("legacy snapshots retain 8-page output while new books use 2-page output", () => {
+  const works = [{ id: "legacy", title: "旧注文作品" }];
+  const counts = [24];
+  const legacy = calculateFinishedBookLayout(works, counts, LEGACY_BODY_LAYOUT_VERSION);
+  const current = calculateFinishedBookLayout(works, counts);
+  assert.equal(legacy?.unpaddedPageCount, 29);
+  assert.equal(legacy?.totalPageCount, 32);
+  assert.equal(legacy?.totalPageCount % 8, 0);
+  assert.equal(current?.totalPageCount, 30);
+
+  const atMaximum = calculateFinishedBookLayout(works, [495]);
+  const overMaximum = calculateFinishedBookLayout(works, [496]);
+  assert.equal(atMaximum?.totalPageCount, 500);
+  assert.equal(overMaximum, null);
 });

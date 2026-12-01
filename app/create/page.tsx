@@ -231,7 +231,7 @@ function SelectedBookPanel({
           ? `本文合計：約${finishedLayout.bodyPageCount}ページ　仕上がり予想ページ数：約${finishedLayout.totalPageCount}ページ`
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
-      <p className="mt-1 text-xs leading-5 text-stone-500">目次・作品タイトル・出典・奥付と8ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
+      <p className="mt-1 text-xs leading-5 text-stone-500">目次・作品タイトル・出典・奥付と2ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
       <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className="mt-4 min-h-12 w-full rounded-xl bg-stone-800 px-4 py-3 font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40">表紙を作る</button>
     </section>
   );

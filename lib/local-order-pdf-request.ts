@@ -1,6 +1,10 @@
 import type { BookData, BookWork } from "./book.ts";
 import { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
-import { isSubmissionPageCount } from "./production.ts";
+import {
+  CURRENT_BODY_LAYOUT_VERSION,
+  isSubmissionPageCount,
+  parseBodyLayoutVersion,
+} from "./production.ts";
 import { parseFinalPreviewWorkTexts, type FinalPreviewWorkText } from "./final-work-text-snapshot.ts";
 
 const MAX_WORKS = 100;
@@ -42,10 +46,13 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
 
   const title = boundedText(source.title, 200);
   const editor = boundedText(source.editor, 100);
+  const productionLayoutVersion = parseBodyLayoutVersion(source.productionLayoutVersion);
   if (!title || !editor ||
       (source.coverStyle !== "classic" && source.coverStyle !== "free") ||
       (source.coverColor !== "red" && source.coverColor !== "blue" && source.coverColor !== "green") ||
-      !Number.isInteger(raw.bodyPdfPageCount) || !isSubmissionPageCount(raw.bodyPdfPageCount as number)) return null;
+      productionLayoutVersion === null ||
+      !Number.isInteger(raw.bodyPdfPageCount) ||
+      !isSubmissionPageCount(raw.bodyPdfPageCount as number, productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION)) return null;
 
   const works: BookWork[] = [];
   const ids = new Set<string>();
@@ -98,7 +105,14 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
       ...(catalogRights ? { catalogRights } : {}) });
   }
 
-  const book: BookData = { title, editor, coverStyle: source.coverStyle, coverColor: source.coverColor, works };
+  const book: BookData = {
+    title,
+    editor,
+    coverStyle: source.coverStyle,
+    coverColor: source.coverColor,
+    productionLayoutVersion: productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
+    works,
+  };
   const hasPreloadedWorks = Object.hasOwn(raw, "preloadedWorks");
   const preloadedWorks = hasPreloadedWorks ? parseFinalPreviewWorkTexts(raw.preloadedWorks, book) : null;
   if (hasPreloadedWorks && preloadedWorks === null) return null;

@@ -10,6 +10,7 @@ import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-editio
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled } from "../../../lib/order-production-gate.ts";
 import { isCurrentAozoraRightsPolicyReady } from "../../../lib/aozora-rights-policy.ts";
+import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -222,6 +223,8 @@ export async function POST(request: Request) {
         editor: bookSelection.editor,
         coverStyle: bookSelection.coverStyle,
         coverColor: bookSelection.coverColor,
+        // Server-stamped layout version; the browser cannot choose the order format.
+        productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,
         works: approvedWorks,
       },
       declaredBodyPdfPageCount,

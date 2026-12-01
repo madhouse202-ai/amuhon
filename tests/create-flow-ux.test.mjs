@@ -74,7 +74,13 @@ test("work discovery opens on real author and work shelves while keeping search 
   assert.match(createPage, /この作家の作品をもっと見る/);
   assert.match(createPage, /青空文庫の作品情報を見る/);
   assert.match(createPage, /authorRequestIdRef/);
-  assert.match(catalogRoute, /役割フラグ/);
+  const authorRoleBody = /function isAuthorRole\(role: string\): boolean \{([\s\S]*?)\n\}/.exec(catalogRoute)?.[1] ?? "";
+  assert.match(authorRoleBody, /role === "著者" \|\| role === "作者" \|\| role === "原著者"/);
+  assert.doesNotMatch(authorRoleBody, /翻訳者|訳者|校訂者/);
+  assert.match(catalogRoute, /work\.contributors\.filter\(\(person\) => isAuthorRole\(person\.role\)\)/);
+  assert.match(catalogRoute, /work\.contributors\.length === 0 && work\.author/);
+  assert.match(catalogRoute, /for \(const rawPersonId of person\.personIds\)/);
+  assert.match(catalogRoute, /contributors: work\.contributors\.map\(\(\{ name, role, reading \}\) => \(\{ name, role, reading \}\)\)/);
   assert.match(catalogRoute, /buildAuthorEntries/);
   assert.match(catalogRoute, /browse === "authors"/);
   assert.match(catalogRoute, /browse === "works"/);

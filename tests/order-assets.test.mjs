@@ -44,12 +44,21 @@ test("server accepts an A6 24-page body PDF and reads its actual count and diges
   assert.doesNotThrow(() => assertDeclaredPdfPageCount(validated.pageCount, 24));
 });
 
+test("strict PDF validator accepts requested even page counts through 500 and rejects above the cap", async () => {
+  for (const pageCount of [24, 100, 300, 302, 400, 498, 500]) {
+    const validated = await validateBodyPdf(await makePdf(pageCount));
+    assert.equal(validated.pageCount, pageCount);
+  }
+  await assert.rejects(validateBodyPdf(await makePdf(501)), /24〜500/);
+  await assert.rejects(validateBodyPdf(await makePdf(502)), /24〜500/);
+});
+
 test("server rejects page-count mismatch, invalid PDF, wrong page size, and unsupported range", async () => {
   const valid = await validateBodyPdf(await makePdf(24));
   assert.throws(() => assertDeclaredPdfPageCount(valid.pageCount, 32), /一致しません/);
   await assert.rejects(validateBodyPdf(new TextEncoder().encode("not a pdf")), /形式/);
   await assert.rejects(validateBodyPdf(await makePdf(24, 420, 595)), /A6縦/);
-  await assert.rejects(validateBodyPdf(await makePdf(16)), /24〜496/);
+  await assert.rejects(validateBodyPdf(await makePdf(16)), /24〜500/);
   assert.match(valid.sha256, /^[a-f0-9]{64}$/);
 });
 
@@ -60,6 +69,13 @@ test("server decodes an RGB cover PNG and verifies expected pixels and 350dpi", 
   assert.ok(layout);
   assert.deepEqual([validated.width, validated.height], [layout.pixelWidth, layout.pixelHeight]);
   assert.match(validated.sha256, /^[a-f0-9]{64}$/);
+});
+
+test("strict cover validator accepts the 500-page 350dpi spread within pixel and byte limits", async () => {
+  const png = await makeCover(500);
+  const validated = await validateCoverPng(png, 500);
+  assert.deepEqual([validated.width, validated.height], [3397, 2122]);
+  assert.ok(png.byteLength <= MAX_ORDER_ASSET_BYTES);
 });
 
 test("server rejects cover dimension, DPI, and PNG corruption mismatches", async () => {

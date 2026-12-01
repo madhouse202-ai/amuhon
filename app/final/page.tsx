@@ -24,7 +24,7 @@ import {
 import { ensureNotoSerifJpLoaded } from "@/lib/noto-serif-jp-preview";
 import { CreationProgress } from "@/app/creation-progress";
 import { CoverFrontPreview } from "@/app/cover-front-preview";
-import { isSubmissionPageCount } from "@/lib/production";
+import { CURRENT_BODY_LAYOUT_VERSION, isSubmissionPageCount } from "@/lib/production";
 import {
   BODY_RUBY_ENABLED,
   CHARS_PER_COLUMN,
@@ -899,7 +899,8 @@ export default function FinalPage() {
       };
     });
 
-  const finishedLayout = calculateFinishedBookLayout(works, workPageData.map((item) => item.pages.length));
+  const layoutVersion = data.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
+  const finishedLayout = calculateFinishedBookLayout(works, workPageData.map((item) => item.pages.length), layoutVersion);
   if (!finishedLayout) {
     throw new Error("Finished book page layout could not be calculated.");
   }
@@ -1026,7 +1027,7 @@ export default function FinalPage() {
     />,
   );
 
-  /* Add trailing blanks so the perfect-bound body PDF has an 8-page multiple. */
+  /* Add trailing blanks according to this order's versioned perfect-binding policy. */
 
   const paddingPageCount = finishedLayout.paddingPageCount;
 
@@ -1058,7 +1059,7 @@ export default function FinalPage() {
   if (submissionPageCount !== finishedLayout.totalPageCount) {
     throw new Error("Rendered page count does not match the calculated finished-book layout.");
   }
-  const submissionPageCountValid = isSubmissionPageCount(submissionPageCount);
+  const submissionPageCountValid = isSubmissionPageCount(submissionPageCount, layoutVersion);
   const coverSummaryPalette = {
     red: { background: "#9e2f2f", foreground: "#fff8eb", label: "赤" },
     blue: { background: "#315f8f", foreground: "#f7f4e9", label: "青" },

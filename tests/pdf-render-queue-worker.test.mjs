@@ -61,6 +61,7 @@ test("paid render queue uploads attempt-specific private assets and atomically c
   const result = await createPdfRenderQueueWorker(deps).runOnce();
   assert.deepEqual(result, { status: "succeeded" });
   assert.equal(calls.renders[0].expectedPageCount, 88);
+  assert.equal(calls.renders[0].book.productionLayoutVersion, "a6-perfect-binding-8-v1");
   assert.deepEqual(calls.uploads.map(({ key, contentType }) => [key, contentType]), [
     [`${orderId}/${leaseId}/body.pdf`, "application/pdf"],
     [`${orderId}/${leaseId}/cover.png`, "image/png"],
@@ -69,6 +70,36 @@ test("paid render queue uploads attempt-specific private assets and atomically c
   assert.equal(calls.commits[0].bodyPdfSha256, sha(body));
   assert.equal(calls.failures.length, 0);
   assert.equal(calls.deletions.length, 0);
+});
+
+test("new 2-page layout orders render above 300 pages while legacy snapshots remain 8-page aligned", async () => {
+  const v2Book = { ...bookSnapshot, productionLayoutVersion: "a6-perfect-binding-2-v2" };
+  const v2Job = { ...claimed, expectedBodyPdfPageCount: 302, bookSnapshot: v2Book };
+  const v2Assets = { ...assets, bodyPdfPageCount: 302 };
+  const { deps, calls } = makeDeps({
+    rpc: {
+      claim: async () => v2Job,
+      fail: async (...args) => { calls.failures.push(args); return true; },
+      complete: async (input) => { calls.commits.push(input); return "succeeded"; },
+    },
+    render: async (input) => { calls.renders.push(input); return v2Assets; },
+  });
+  assert.deepEqual(await createPdfRenderQueueWorker(deps).runOnce(), { status: "succeeded" });
+  assert.equal(calls.renders[0].expectedPageCount, 302);
+  assert.equal(calls.renders[0].book.productionLayoutVersion, "a6-perfect-binding-2-v2");
+  assert.equal(calls.commits[0].bodyPdfPageCount, 302);
+
+  const legacy302 = { ...claimed, expectedBodyPdfPageCount: 302 };
+  const rejected = makeDeps({ rpc: {
+    claim: async () => legacy302,
+    fail: async (...args) => { rejected.calls.failures.push(args); return true; },
+    complete: async () => "succeeded",
+  } });
+  assert.deepEqual(await createPdfRenderQueueWorker(rejected.deps).runOnce(), {
+    status: "terminal_failure", errorCode: "invalid_snapshot",
+  });
+  assert.equal(rejected.calls.renders.length, 0);
+  assert.equal(rejected.calls.uploads.length, 0);
 });
 
 test("page-count mismatch fails the lease before either private object is uploaded", async () => {
@@ -403,6 +434,21 @@ test("Supabase queue adapter uses apikey only, fixed RPCs and create-only privat
   assert.deepEqual(JSON.parse(removal.init.body), { prefixes: [`${orderId}/${leaseId}/body.pdf`] });
 });
 
+test("Supabase queue adapter accepts v2 2-page jobs and rejects a v2 count mislabeled as legacy", async () => {
+  const env = envForAdapter();
+  const v2Job = {
+    ...claimed,
+    expectedBodyPdfPageCount: 302,
+    bookSnapshot: { ...bookSnapshot, productionLayoutVersion: "a6-perfect-binding-2-v2" },
+  };
+  const adapter = createSupabasePdfRenderQueueAdapter(env, async () => Response.json(v2Job));
+  assert.deepEqual(await adapter.claim(900), v2Job);
+
+  const mislabeledLegacy = { ...claimed, expectedBodyPdfPageCount: 302 };
+  const legacyAdapter = createSupabasePdfRenderQueueAdapter(env, async () => Response.json(mislabeledLegacy));
+  await assert.rejects(legacyAdapter.claim(900), /pdf_render_queue_adapter_error/);
+});
+
 test("Storage cleanup refuses arbitrary paths before making a network request", async () => {
   let requestCount = 0;
   const adapter = createSupabasePdfRenderQueueAdapter(envForAdapter(), async () => {
@@ -449,6 +495,32 @@ test("new migration keeps paid transition, bounded lease, private access and exa
   assert.equal((sql.match(/security definer/gi) ?? []).length, 5);
   assert.equal((sql.match(/set search_path = pg_catalog, pg_temp/gi) ?? []).length, 5);
   assert.equal((sql.match(/grant execute on function public\./gi) ?? []).length, 4);
+});
+
+test("layout v2 migration versions page validation and preserves historic render and price gates", async () => {
+  const sql = await readFile(new URL("../supabase/migrations/20261129000200_order_body_layout_v2.sql", import.meta.url), "utf8");
+  assert.match(sql, /productionLayoutVersion/);
+  assert.match(sql, /a6-perfect-binding-8-v1[\s\S]*?between 24 and 496[\s\S]*?% 8 = 0/i);
+  assert.match(sql, /a6-perfect-binding-2-v2[\s\S]*?between 24 and 500[\s\S]*?% 2 = 0/i);
+  assert.match(sql, /else false[\s\S]*?end/i);
+  assert.match(sql, /claim_amuhon_order_pdf_render_job[\s\S]*?not public\._amuhon_valid_body_pdf_page_count_v1[\s\S]*?productionLayoutVersion/i);
+  assert.match(sql, /complete_amuhon_order_pdf_render_job[\s\S]*?_amuhon_valid_body_pdf_page_count_v1[\s\S]*?_amuhon_book_works_rights_approved_v1/i);
+  assert.match(sql, /commit_amuhon_order_validation_assets[\s\S]*?_amuhon_valid_body_pdf_page_count_v1/);
+  assert.match(sql, /finish_amuhon_order_asset_upload[\s\S]*?_amuhon_valid_body_pdf_page_count_v1/);
+  assert.match(sql, /_amuhon_order_print_assets_ready_v1[\s\S]*?_amuhon_valid_body_pdf_page_count_v1/);
+  assert.match(sql, /claim_amuhon_order_paid_notification_v1[\s\S]*?_amuhon_valid_body_pdf_page_count_v1/i);
+  assert.match(sql, /get_amuhon_order_checkout_status[\s\S]*?_amuhon_valid_body_pdf_page_count_v1/i);
+  assert.match(sql, /begin_amuhon_order_checkout_v2[\s\S]*?_amuhon_valid_body_pdf_page_count_v1[\s\S]*?between 251 and 300 then 3180/i);
+  assert.match(sql, /record_amuhon_order_checkout_session_v2[\s\S]*?_amuhon_valid_body_pdf_page_count_v1[\s\S]*?between 251 and 300 then 3180/i);
+  assert.match(sql, /when target\.body_pdf_page_count between 251 and 300 then 3180/i);
+  assert.match(sql, /p_body_pdf_size_bytes > 40000000/);
+  assert.match(sql, /p_cover_png_size_bytes > 40000000/);
+  assert.match(sql, /set search_path = pg_catalog, pg_temp/);
+  assert.match(sql, /revoke all on function public\.complete_amuhon_order_pdf_render_job[\s\S]*?from public, anon, authenticated/);
+  assert.match(sql, /grant execute on function public\.complete_amuhon_order_pdf_render_job[\s\S]*?to service_role/);
+  assert.match(sql, /notify pgrst, 'reload schema'/i);
+  assert.doesNotMatch(sql, /between 301 and 500|when .*301.*then/i, "no unapproved price band is introduced");
+  assert.equal((sql.match(/\$\$/g) ?? []).length % 2, 0, "function dollar quotes are paired");
 });
 
 test("staging queue verification SQL is read-only and reports only safe aggregate/catalog facts", async () => {

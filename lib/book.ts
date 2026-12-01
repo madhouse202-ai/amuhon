@@ -1,4 +1,5 @@
 import { parseAozoraCommercialRightsSnapshot, type AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
+import { CURRENT_BODY_LAYOUT_VERSION, parseBodyLayoutVersion, type BodyLayoutVersion } from "./production.ts";
 
 export type CoverStyle = "classic" | "free";
 
@@ -37,6 +38,8 @@ export type BookData = {
   editor: string;
   coverStyle: CoverStyle;
   coverColor: CoverColor;
+  /** Server-stamped for orders; absent legacy snapshots use the legacy renderer policy. */
+  productionLayoutVersion?: BodyLayoutVersion;
   /** Official cover-calculator inputs for the separate spread artwork. */
   coverPaperCode?: string;
   coverSpineWidthMm?: number;
@@ -50,6 +53,7 @@ export function bookLayoutKey(book: BookData, title = book.title, editor = book.
   return JSON.stringify({
     title,
     editor,
+    productionLayoutVersion: book.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
     works: book.works.map((work) => [work.id, work.title, work.author, work.xhtmlUrl]),
   });
 }
@@ -60,6 +64,7 @@ export const defaultBookData: BookData = {
   editor: "編者",
   coverStyle: "classic",
   coverColor: "red",
+  productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,
 };
 
 const STORAGE_KEY = "amuhon-book";
@@ -117,12 +122,19 @@ export function readBookDraft(): BookDraftReadResult {
     return { status: "corrupt" };
   }
 
-  const data = { ...defaultBookData, ...(parsed as Partial<BookData>) };
+  const rawData = parsed as Partial<BookData>;
+  const productionLayoutVersion = parseBodyLayoutVersion(rawData.productionLayoutVersion);
+  const data = {
+    ...defaultBookData,
+    ...rawData,
+    productionLayoutVersion: productionLayoutVersion ?? undefined,
+  };
   if (
     !Array.isArray(data.works) ||
     !data.works.every(isBookWork) ||
     typeof data.title !== "string" ||
     typeof data.editor !== "string" ||
+    productionLayoutVersion === null ||
     (data.coverStyle !== "classic" && data.coverStyle !== "free") ||
     (data.coverColor !== "red" && data.coverColor !== "blue" && data.coverColor !== "green")
   ) {

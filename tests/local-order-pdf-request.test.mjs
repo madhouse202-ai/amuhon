@@ -27,7 +27,32 @@ const validInput = {
 test("accepts a bounded Aozora snapshot and preserves work order", () => {
   const parsed = parseLocalOrderPdfRequest(validInput);
   assert.equal(parsed?.bodyPdfPageCount, 80);
+  assert.equal(parsed?.book.productionLayoutVersion, "a6-perfect-binding-2-v2");
   assert.deepEqual(parsed?.book.works.map((work) => work.id), ["000015"]);
+});
+
+test("renderer request validates explicit current and legacy layout versions independently", () => {
+  const current = parseLocalOrderPdfRequest({
+    ...validInput,
+    bodyPdfPageCount: 302,
+    book: { ...validInput.book, productionLayoutVersion: "a6-perfect-binding-2-v2" },
+  });
+  assert.equal(current?.bodyPdfPageCount, 302);
+  const legacy = parseLocalOrderPdfRequest({
+    ...validInput,
+    bodyPdfPageCount: 88,
+    book: { ...validInput.book, productionLayoutVersion: "a6-perfect-binding-8-v1" },
+  });
+  assert.equal(legacy?.bodyPdfPageCount, 88);
+  assert.equal(parseLocalOrderPdfRequest({
+    ...validInput,
+    bodyPdfPageCount: 302,
+    book: { ...validInput.book, productionLayoutVersion: "a6-perfect-binding-8-v1" },
+  }), null);
+  assert.equal(parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, productionLayoutVersion: "unrecognized-layout" },
+  }), null);
 });
 
 test("rejects arbitrary hosts, protocols, ports, and paths", () => {
@@ -45,7 +70,7 @@ test("rejects arbitrary hosts, protocols, ports, and paths", () => {
 });
 
 test("rejects non-submission page counts and duplicate work IDs", () => {
-  for (const bodyPdfPageCount of [0, 23, 81, 504, "80"]) {
+  for (const bodyPdfPageCount of [0, 23, 81, 501, 502, 504, "80"]) {
     assert.equal(parseLocalOrderPdfRequest({ ...validInput, bodyPdfPageCount }), null);
   }
   const duplicate = structuredClone(validInput);

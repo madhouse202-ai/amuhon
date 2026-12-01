@@ -142,6 +142,7 @@ test("order draft RPC stores only upload-token hash and returns the capability i
   assert.equal(rightsArgs.p_works[0].catalogRights.workCopyrightFlags[0], "なし");
   assert.equal(rpcArgs.p_book_snapshot.works[0].sourceSha256, sourceSha256);
   assert.equal(rpcArgs.p_book_snapshot.works[0].title, "カタログ上の作品");
+  assert.equal(rpcArgs.p_book_snapshot.productionLayoutVersion, "a6-perfect-binding-2-v2");
   assert.doesNotMatch(JSON.stringify(rpcArgs.p_book_snapshot), /偽の作品名|example\.test/);
   assert.match(rpcArgs.p_upload_token_hash, /^[a-f0-9]{64}$/);
   assert.equal("uploadToken" in result.order, false);

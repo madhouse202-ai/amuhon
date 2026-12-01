@@ -123,7 +123,7 @@ export async function validateBodyPdf(bytes: Uint8Array): Promise<ValidatedBodyP
   const pages = document.getPages();
   const pageCount = pages.length;
   if (!isSubmissionPageCount(pageCount)) {
-    throw new Error("本文PDFは末尾白紙を含む24〜496ページ（8ページ単位）である必要があります。");
+    throw new Error("本文PDFは末尾白紙を含む24〜500ページ（2ページ単位）である必要があります。");
   }
   for (const page of pages) {
     const media = page.getMediaBox();

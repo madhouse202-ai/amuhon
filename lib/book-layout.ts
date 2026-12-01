@@ -1,4 +1,8 @@
-import { padPerfectBindingBodyPageCount } from "./production.ts";
+import {
+  CURRENT_BODY_LAYOUT_VERSION,
+  padPerfectBindingBodyPageCount,
+  type BodyLayoutVersion,
+} from "./production.ts";
 
 export const CHARS_PER_COLUMN = 40;
 export const COLUMNS_PER_PAGE = 16;
@@ -37,6 +41,10 @@ function plainTextUnits(text: string): LayoutUnit[] {
   return Array.from(text, (char) => ({ type: "text" as const, text: char }));
 }
 
+function appendLayoutUnits(target: LayoutUnit[], source: LayoutUnit[]): void {
+  for (const unit of source) target.push(unit);
+}
+
 function textToLayoutUnits(text: string, enableRuby: boolean): LayoutUnit[] {
   if (!text) return [];
 
@@ -46,15 +54,15 @@ function textToLayoutUnits(text: string, enableRuby: boolean): LayoutUnit[] {
   let match: RegExpExecArray | null;
 
   while ((match = rubyPattern.exec(text)) !== null) {
-    units.push(...plainTextUnits(text.slice(cursor, match.index)));
+    appendLayoutUnits(units, plainTextUnits(text.slice(cursor, match.index)));
     const base = match[1] ?? match[3];
     const reading = match[2] ?? match[4];
     if (enableRuby) units.push({ type: "text", text: base, ruby: reading });
-    else units.push(...plainTextUnits(base));
+    else appendLayoutUnits(units, plainTextUnits(base));
     cursor = match.index + match[0].length;
   }
 
-  units.push(...plainTextUnits(text.slice(cursor)));
+  appendLayoutUnits(units, plainTextUnits(text.slice(cursor)));
   return units;
 }
 
@@ -117,7 +125,7 @@ export function splitTextIntoColumns(text: string, enableRuby = BODY_RUBY_ENABLE
     if (index > 0) units.push({ type: "text", text: "\n" });
     const normalizedParagraph = paragraph.replace(/^　+/, "");
     if (!normalizedParagraph.startsWith("「")) units.push({ type: "text", text: "　" });
-    units.push(...textToLayoutUnits(normalizedParagraph, enableRuby));
+    appendLayoutUnits(units, textToLayoutUnits(normalizedParagraph, enableRuby));
   });
 
   return splitParagraphIntoColumns(units);
@@ -216,6 +224,7 @@ export type FinishedBookLayout = {
 export function calculateFinishedBookLayout(
   works: TocWork[],
   workPageCounts: number[],
+  layoutVersion: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
 ): FinishedBookLayout | null {
   if (
     works.length === 0 ||
@@ -235,7 +244,7 @@ export function calculateFinishedBookLayout(
     bodyPageCount +
     sourcePageCount +
     1; // colophon
-  const totalPageCount = padPerfectBindingBodyPageCount(unpaddedPageCount);
+  const totalPageCount = padPerfectBindingBodyPageCount(unpaddedPageCount, layoutVersion);
 
   if (totalPageCount === null) return null;
 

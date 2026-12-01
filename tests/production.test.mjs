@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  BOOK_PRODUCTION,
   addPngResolutionMetadata,
   assertPngPrintProperties,
   calculateCoverLayout,
@@ -9,6 +10,8 @@ import {
   isSubmissionPageCount,
   padPerfectBindingBodyPageCount,
   readPngPrintProperties,
+  CURRENT_BODY_LAYOUT_VERSION,
+  LEGACY_BODY_LAYOUT_VERSION,
 } from "../lib/production.ts";
 import { bookLayoutKey } from "../lib/book.ts";
 
@@ -36,6 +39,12 @@ test("spine model matches all twelve supplied calculator measurements", () => {
     assert.equal(layout.pixelWidth, Math.round((216 + expected) * 350 / 25.4));
     assert.equal(layout.pixelHeight, Math.round(154 * 350 / 25.4));
   }
+  const maximum = calculateCoverLayout(500);
+  assert.deepEqual(
+    [maximum?.spineWidthMm, maximum?.coverWidthMm, maximum?.coverHeightMm, maximum?.pixelWidth, maximum?.pixelHeight],
+    [30.5, 246.5, 154, 3397, 2122],
+  );
+  assert.ok((maximum?.pixelWidth ?? Infinity) * (maximum?.pixelHeight ?? Infinity) < 10_000_000);
 });
 
 test("72-page cover uses the expected A6 spread pixels at 350dpi", () => {
@@ -46,6 +55,17 @@ test("72-page cover uses the expected A6 spread pixels at 350dpi", () => {
   assert.equal(layout.coverHeightMm, 154);
   assert.equal(layout.pixelWidth, 3043);
   assert.equal(layout.pixelHeight, 2122);
+});
+
+test("500-page cover keeps the 350dpi spread within the existing image safety limit", () => {
+  const layout = calculateCoverLayout(500);
+  assert.ok(layout);
+  assert.equal(layout.spineWidthMm, 30.5);
+  assert.equal(layout.coverWidthMm, 246.5);
+  assert.equal(layout.coverHeightMm, 154);
+  assert.equal(layout.pixelWidth, Math.round(246.5 * 350 / 25.4));
+  assert.equal(layout.pixelHeight, 2122);
+  assert.ok(layout.pixelWidth * layout.pixelHeight < 10_000_000);
 });
 
 test("A6 trim and bleed panel coordinates have no gaps or overlaps", () => {
@@ -82,7 +102,7 @@ test("book layout snapshot changes when the current composition changes", () => 
   assert.notEqual(bookLayoutKey({ ...book, works: [{ ...book.works[0], title: "別作品" }] }), initial);
 });
 
-test("unsupported, invalid, and out-of-product page counts are rejected separately", () => {
+test("current 2-page layout accepts 24–500 pages and rejects invalid or over-limit counts", () => {
   assert.equal(calculateSpineWidthMm(0), null);
   assert.equal(calculateSpineWidthMm(100.5), null);
   assert.equal(calculateSpineWidthMm(19), null);
@@ -90,17 +110,25 @@ test("unsupported, invalid, and out-of-product page counts are rejected separate
   assert.equal(calculateCoverLayout(501), null);
   assert.equal(isSubmissionPageCount(24), true);
   assert.equal(isSubmissionPageCount(496), true);
-  assert.equal(isSubmissionPageCount(20), false); // The existing 8-page padding means 20 pages are never a final output count.
-  assert.equal(isSubmissionPageCount(500), false); // Effective maximum is 496 while the 8-page rule remains enabled.
-  assert.equal(isSubmissionPageCount(104), true);
+  assert.equal(isSubmissionPageCount(20), false);
+  assert.equal(isSubmissionPageCount(500), true);
+  for (const pages of [24, 100, 300, 302, 400, 498, 500]) assert.equal(isSubmissionPageCount(pages), true, `${pages} pages`);
+  for (const pages of [23, 25, 301, 499, 501, 502, 504]) assert.equal(isSubmissionPageCount(pages), false, `${pages} pages`);
+  assert.equal(isSubmissionPageCount(496, LEGACY_BODY_LAYOUT_VERSION), true);
+  assert.equal(isSubmissionPageCount(88, LEGACY_BODY_LAYOUT_VERSION), true);
+  assert.equal(isSubmissionPageCount(302, LEGACY_BODY_LAYOUT_VERSION), false);
+  assert.equal(isSubmissionPageCount(500, LEGACY_BODY_LAYOUT_VERSION), false);
   assert.equal(isSubmissionPageCount(16), false);
-  assert.equal(isSubmissionPageCount(504), false);
-  assert.equal(isSubmissionPageCount(304), true);
   assert.equal(padPerfectBindingBodyPageCount(20), 24);
-  assert.equal(padPerfectBindingBodyPageCount(304), 304);
+  assert.equal(padPerfectBindingBodyPageCount(302), 302);
+  assert.equal(padPerfectBindingBodyPageCount(498), 498);
+  assert.equal(padPerfectBindingBodyPageCount(500), 500);
   assert.equal(padPerfectBindingBodyPageCount(496), 496);
-  assert.equal(padPerfectBindingBodyPageCount(497), 504);
+  assert.equal(padPerfectBindingBodyPageCount(501), null);
+  assert.equal(padPerfectBindingBodyPageCount(502), null);
+  assert.equal(padPerfectBindingBodyPageCount(497, LEGACY_BODY_LAYOUT_VERSION), null);
   assert.equal(padPerfectBindingBodyPageCount(296), 296);
+  assert.equal(CURRENT_BODY_LAYOUT_VERSION, BOOK_PRODUCTION.bodyLayoutVersion);
 });
 
 test("PNG resolution metadata is encoded and independently read back", () => {

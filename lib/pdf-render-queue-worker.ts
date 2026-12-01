@@ -4,7 +4,7 @@ import type { BookData } from "./book.ts";
 import { parseLocalOrderPdfRequest } from "./local-order-pdf-request.ts";
 import { parseFinalPreviewWorkTexts, type FinalPreviewWorkText } from "./final-typography-preview.ts";
 import { MAX_ORDER_ASSET_BYTES } from "./order-assets.ts";
-import { isSubmissionPageCount } from "./production.ts";
+import { LEGACY_BODY_LAYOUT_VERSION, isSubmissionPageCount, parseBodyLayoutVersion } from "./production.ts";
 
 export const PDF_RENDER_LEASE_SECONDS = 1800;
 export const PDF_RENDER_MAX_ATTEMPTS = 5;
@@ -86,9 +86,13 @@ function parseClaim(value: ClaimedPdfRenderJob): { book: BookData; job: ClaimedP
   if (!value || !UUID.test(value.orderId) || !UUID.test(value.leaseId) ||
       !Number.isFinite(Date.parse(value.leaseExpiresAt)) ||
       !Number.isSafeInteger(value.attemptCount) || value.attemptCount < 1 || value.attemptCount > PDF_RENDER_MAX_ATTEMPTS ||
-      !isSubmissionPageCount(value.expectedBodyPdfPageCount) || value.expectedBodyPdfPageCount > 300) return null;
+      !value.bookSnapshot || typeof value.bookSnapshot !== "object" || Array.isArray(value.bookSnapshot)) return null;
+  const snapshot = value.bookSnapshot as Record<string, unknown>;
+  // Pre-versioned orders used 8-page padding. New orders are explicitly stamped by the server.
+  const layoutVersion = parseBodyLayoutVersion(snapshot.productionLayoutVersion, LEGACY_BODY_LAYOUT_VERSION);
+  if (!layoutVersion || !isSubmissionPageCount(value.expectedBodyPdfPageCount, layoutVersion)) return null;
   const parsed = parseLocalOrderPdfRequest({
-    book: value.bookSnapshot,
+    book: { ...snapshot, productionLayoutVersion: layoutVersion },
     bodyPdfPageCount: value.expectedBodyPdfPageCount,
   });
   return parsed ? { book: parsed.book, job: value } : null;

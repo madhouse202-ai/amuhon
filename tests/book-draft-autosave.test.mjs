@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { afterEach, test } from "node:test";
 import { readBookDraft, saveBookData, trySaveBookDraft } from "../lib/book.ts";
+import { CURRENT_BODY_LAYOUT_VERSION } from "../lib/production.ts";
 
 const readSource = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -52,7 +53,9 @@ test("the existing draft format survives a page or browser restart", () => {
   const afterBrowserRestart = readBookDraft();
 
   assert.equal(afterReload.status, "ready");
-  assert.deepEqual(afterReload.data, draft);
+  // Unversioned local drafts are interpreted as current editing state. This does
+  // not change the separately server-pinned layout version on an order snapshot.
+  assert.deepEqual(afterReload.data, { ...draft, productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION });
   assert.equal(afterReload.hasSavedData, true);
   assert.deepEqual(afterBrowserRestart, afterReload);
   assert.deepEqual(Object.keys(JSON.parse(storage.get("amuhon-book"))).sort(), [

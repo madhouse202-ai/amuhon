@@ -155,7 +155,7 @@ test("comparison runner keeps the experiment outside production TOC/PDF files an
   assert.match(script, /verticalStressMetrics/);
   assert.match(script, /numberTextCombine, "all"/);
   assert.match(script, /titleColumnsOverflow, false/);
-  assert.match(tocPage, /calculateFinishedBookLayout\(works, workPageData\.map\(\(item\) => item\.pages\.length\)\)/);
+  assert.match(tocPage, /const layoutVersion = data\.productionLayoutVersion \?\? CURRENT_BODY_LAYOUT_VERSION;\s+const finishedLayout = calculateFinishedBookLayout\(works, workPageData\.map\(\(item\) => item\.pages\.length\), layoutVersion\)/);
   assert.match(tocPage, /submissionPageCount !== finishedLayout\.totalPageCount/);
   assert.match(tocPage, /SOURCE_WORKS_PER_PAGE/);
   assert.match(createPage, /calculateFinishedBookLayout\(works, readyPageCounts\)/);

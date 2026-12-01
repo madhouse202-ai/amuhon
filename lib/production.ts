@@ -1,4 +1,4 @@
-/** Internal standard for the first manual print-submission test. */
+/** Current A6 print layout; historic orders are parsed through the explicit legacy version below. */
 export const BOOK_PRODUCTION = {
   trimWidthMm: 105,
   trimHeightMm: 148,
@@ -9,11 +9,30 @@ export const BOOK_PRODUCTION = {
   bodyPaperCode: "06",
   bodyPaperLabel: "06 - 書籍用紙 クリーム色（四六判66.5kg）",
   bodyColor: "monochrome" as const,
-  minBodyPages: 20,
+  minBodyPages: 24,
   maxBodyPages: 500,
-  // Keep the app's existing padding policy configurable; manufacturer guidance also mentions 2-page units.
-  perfectBindingPageMultiple: 8,
+  perfectBindingPageMultiple: 2,
+  bodyLayoutVersion: "a6-perfect-binding-2-v2",
 };
+
+/** Orders created before the 2-page layout migration omit this snapshot field. */
+export const LEGACY_BODY_LAYOUT_VERSION = "a6-perfect-binding-8-v1" as const;
+export const CURRENT_BODY_LAYOUT_VERSION = "a6-perfect-binding-2-v2" as const;
+export type BodyLayoutVersion = typeof LEGACY_BODY_LAYOUT_VERSION | typeof CURRENT_BODY_LAYOUT_VERSION;
+
+export function parseBodyLayoutVersion(
+  value: unknown,
+  missingVersion: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
+): BodyLayoutVersion | null {
+  if (value === undefined) return missingVersion;
+  return value === LEGACY_BODY_LAYOUT_VERSION || value === CURRENT_BODY_LAYOUT_VERSION ? value : null;
+}
+
+function pageCountRules(version: BodyLayoutVersion) {
+  return version === LEGACY_BODY_LAYOUT_VERSION
+    ? { min: 24, max: 496, multiple: 8 }
+    : { min: BOOK_PRODUCTION.minBodyPages, max: BOOK_PRODUCTION.maxBodyPages, multiple: BOOK_PRODUCTION.perfectBindingPageMultiple };
+}
 
 /**
  * Empirical model specific to A6, right-bound perfect binding, and body paper 06
@@ -51,18 +70,26 @@ export function calculateSpineWidthMm(pageCount: number): number | null {
   return Number((SPINE_WIDTH_MODEL.millimetersPerPage * pageCount + SPINE_WIDTH_MODEL.fixedMillimeters).toFixed(2));
 }
 
-export function isSubmissionPageCount(pageCount: number): boolean {
+export function isSubmissionPageCount(
+  pageCount: number,
+  version: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
+): boolean {
+  const rules = pageCountRules(version);
   return Number.isInteger(pageCount) &&
-    pageCount >= BOOK_PRODUCTION.minBodyPages &&
-    pageCount <= BOOK_PRODUCTION.maxBodyPages &&
-    pageCount % BOOK_PRODUCTION.perfectBindingPageMultiple === 0;
+    pageCount >= rules.min &&
+    pageCount <= rules.max &&
+    pageCount % rules.multiple === 0;
 }
 
 /** Number of pages the body PDF must contain after perfect-binding end blanks are included. */
-export function padPerfectBindingBodyPageCount(pageCount: number): number | null {
+export function padPerfectBindingBodyPageCount(
+  pageCount: number,
+  version: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
+): number | null {
   if (!Number.isInteger(pageCount) || pageCount <= 0) return null;
-  const multiple = BOOK_PRODUCTION.perfectBindingPageMultiple;
-  return Math.ceil(pageCount / multiple) * multiple;
+  const rules = pageCountRules(version);
+  const padded = Math.max(rules.min, Math.ceil(pageCount / rules.multiple) * rules.multiple);
+  return isSubmissionPageCount(padded, version) ? padded : null;
 }
 
 export function calculateCoverLayout(pageCount: number): CoverLayout | null {

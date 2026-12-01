@@ -9,6 +9,7 @@ import type {
   PdfRenderQueueRpc,
   PdfRenderQueueStorage,
 } from "./pdf-render-queue-worker.ts";
+import { LEGACY_BODY_LAYOUT_VERSION, isSubmissionPageCount, parseBodyLayoutVersion } from "./production.ts";
 
 export const PDF_RENDER_STORAGE_BUCKET = "amuhon-order-files";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -82,14 +83,19 @@ function parseClaim(value: unknown): ClaimedPdfRenderJob | null {
   const allowed = new Set([
     "orderId", "leaseId", "leaseExpiresAt", "attemptCount", "expectedBodyPdfPageCount", "bookSnapshot",
   ]);
+  const bookSnapshot = record.bookSnapshot && typeof record.bookSnapshot === "object" && !Array.isArray(record.bookSnapshot)
+    ? record.bookSnapshot as Record<string, unknown>
+    : null;
+  const layoutVersion = bookSnapshot
+    ? parseBodyLayoutVersion(bookSnapshot.productionLayoutVersion, LEGACY_BODY_LAYOUT_VERSION)
+    : null;
   if (Object.keys(record).some((key) => !allowed.has(key)) ||
       typeof record.orderId !== "string" || !UUID.test(record.orderId) ||
       typeof record.leaseId !== "string" || !UUID.test(record.leaseId) ||
       typeof record.leaseExpiresAt !== "string" || !Number.isFinite(Date.parse(record.leaseExpiresAt)) ||
       !Number.isSafeInteger(record.attemptCount) || (record.attemptCount as number) < 1 || (record.attemptCount as number) > 5 ||
-      !Number.isSafeInteger(record.expectedBodyPdfPageCount) || (record.expectedBodyPdfPageCount as number) < 24 ||
-      (record.expectedBodyPdfPageCount as number) > 300 || (record.expectedBodyPdfPageCount as number) % 8 !== 0 ||
-      !record.bookSnapshot || typeof record.bookSnapshot !== "object" || Array.isArray(record.bookSnapshot)) {
+      !Number.isSafeInteger(record.expectedBodyPdfPageCount) || !layoutVersion ||
+      !isSubmissionPageCount(record.expectedBodyPdfPageCount as number, layoutVersion) || !bookSnapshot) {
     throw new PdfRenderQueueAdapterError();
   }
   return record as unknown as ClaimedPdfRenderJob;

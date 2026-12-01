@@ -7,6 +7,7 @@ import { Upload } from "tus-js-client";
 
 import { bookLayoutKey, loadBookData, type BookData } from "@/lib/book";
 import { isSubmissionPageCount } from "@/lib/production";
+import { quoteOrderPrice } from "@/lib/order-pricing";
 import { createOrderTusHeaders, inspectOrderTusCredentials } from "@/lib/order-tus";
 import { getSupabasePublicCredential } from "@/lib/supabase-public-credential";
 import { FINAL_PRELOADED_WORKS_SESSION_KEY, parseFinalPreviewWorkTexts } from "@/lib/final-typography-preview";
@@ -613,7 +614,12 @@ export default function OrderPage() {
   const confirmedPrice = checkoutSummary?.filesVerified && Number.isSafeInteger(checkoutSummary.quotedAmountYen)
     ? new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY" }).format(checkoutSummary.quotedAmountYen as number)
     : null;
-  const priceLabel = confirmedPrice
+  const priceUnavailable = checkoutSummary?.filesVerified === true &&
+    Number.isSafeInteger(checkoutSummary.pageCount) &&
+    quoteOrderPrice(checkoutSummary.pageCount as number) === null;
+  const priceLabel = priceUnavailable
+    ? "未設定（このページ数は現在注文できません）"
+    : confirmedPrice
     ? `${confirmedPrice}（税込・送料込み）`
     : filesSaved
       ? "確認中（本の内容を確認しています）"
@@ -704,7 +710,9 @@ export default function OrderPage() {
           </button>
         )}
         {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && checkoutSummary && !checkoutSummary.canCheckout && (
-          <p className="mt-4 text-sm text-amber-800">お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。</p>
+          <p className="mt-4 text-sm text-amber-800">{priceUnavailable
+            ? "301〜500ページの販売価格は未設定のため、決済へ進めません。価格が確定するまで注文は保留となります。"
+            : "お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。"}</p>
         )}
         {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
         {filesSaved && usesDirectUpload && error && <p role="alert" className="mt-3 text-red-700">{error}</p>}
