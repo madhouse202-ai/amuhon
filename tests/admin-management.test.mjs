@@ -32,7 +32,6 @@ test("every admin data API verifies the server-side admin before service-role ac
   const routes = [
     "app/api/admin/orders/route.ts",
     "app/api/admin/orders/[id]/route.ts",
-    "app/api/admin/orders/[id]/files/[asset]/route.ts",
     "app/api/admin/orders/[id]/submission/route.ts",
     "app/api/admin/author-cohorts/route.ts",
   ];
@@ -45,6 +44,13 @@ test("every admin data API verifies the server-side admin before service-role ac
     assert.match(source, /adminAuthFailureResponse\(auth\)/, path);
     assert.match(source, /Cache-Control/, path);
   }
+  const assetRoute = await read("app/api/admin/orders/[id]/files/[asset]/route.ts");
+  assert.match(assetRoute, /createAdminAssetDownloadHandler/);
+  assert.match(assetRoute, /requireAdmin,/);
+  const assetHandler = await read("lib/admin-asset-download.ts");
+  assert.match(assetHandler, /await dependencies\.requireAdmin\(\)/);
+  assert.match(assetHandler, /dependencies\.createServiceClient\(\)/);
+  assert.match(assetHandler, /Cache-Control/);
   const orderDetail = await read("app/api/admin/orders/[id]/route.ts");
   assert.match(orderDetail, /get_amuhon_admin_order_pdf_render_status/);
   assert.match(orderDetail, /get_amuhon_admin_order_paid_notification_status_v1/);
@@ -103,7 +109,6 @@ test("server Supabase calls share new-key header handling without changing admin
   assert.doesNotMatch(credential, /SUPABASE_SERVICE_ROLE_KEY|legacy_service_role/);
   assert.match(credential, /headers\.delete\("authorization"\)/);
   assert.match(adminData, /createSupabaseServiceFetch\(serviceCredential\)/);
-  assert.match(adminData, /createSupabaseServiceHeaders\(serviceCredential\)/);
   for (const path of ["lib/supabase/client.ts", "lib/supabase/server.ts", "lib/supabase/proxy.ts", "app/order/page.tsx", "app/admin/login/login-form.tsx"]) {
     const source = await read(path);
     assert.doesNotMatch(source, /SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY|supabase-service-credential/,
@@ -119,7 +124,6 @@ test("server Supabase calls share new-key header handling without changing admin
   for (const path of [
     "app/api/admin/orders/route.ts",
     "app/api/admin/orders/[id]/route.ts",
-    "app/api/admin/orders/[id]/files/[asset]/route.ts",
     "app/api/admin/orders/[id]/submission/route.ts",
   ]) {
     const source = await read(path);
@@ -146,19 +150,30 @@ test("fulfillment migration keeps payment status separate and makes updates atom
   assert.doesNotMatch(sql, /grant\s+select\s+on\s+public\.amuhon_orders/i);
 });
 
-test("asset API streams only fixed private-object paths and never returns a signed/public URL", async () => {
+test("asset API issues a short-lived redirect only after finalized asset validation", async () => {
   const source = await read("lib/admin-data.ts");
+  const download = await read("lib/admin-asset-download.ts");
   const route = await read("app/api/admin/orders/[id]/files/[asset]/route.ts");
   assert.match(source, /get_amuhon_admin_order_asset/);
-  assert.match(source, /ORDER_FILES_BUCKET = "amuhon-order-files"/);
-  assert.match(source, /isExpectedOrderAssetPath\(orderId, info\.storagePath, fileName\)/);
-  assert.match(source, /info\.storagePath\.split\("\/"\)/);
-  assert.match(source, /redirect: "error"/);
-  assert.match(source, /MAX_ADMIN_DOWNLOAD_BYTES = 40_000_000/);
-  assert.match(source, /actualHash !== info\.sha256/);
-  assert.match(route, /requireAdmin\(\)/);
-  assert.match(route, /Content-Disposition/);
-  assert.doesNotMatch(source, /createSignedUrl|getPublicUrl/);
+  assert.match(source, /supabase\.storage\.getBucket\(ORDER_FILES_BUCKET\)/);
+  assert.match(source, /\.info\(path\)/);
+  assert.match(source, /createSignedUrl\(path, expiresIn, \{ download: downloadName \}\)/);
+  assert.match(download, /ADMIN_ASSET_BUCKET = "amuhon-order-files"/);
+  assert.match(download, /ADMIN_ASSET_SIGNED_URL_TTL_SECONDS = 60/);
+  assert.match(download, /bucket\.public !== false/);
+  assert.match(source, /get_amuhon_admin_order_asset/);
+  assert.match(download, /isExpectedOrderAssetPath\(orderId, finalized\.storagePath, fileName\)/);
+  assert.match(download, /storageInfo\.bucketId !== ADMIN_ASSET_BUCKET/);
+  assert.match(download, /storageInfo\.contentType !== contentType/);
+  assert.match(download, /ADMIN_ASSET_MAX_BYTES = 40_000_000/);
+  assert.match(download, /createSignedUrl\([\s\S]*?ADMIN_ASSET_SIGNED_URL_TTL_SECONDS/);
+  assert.match(route, /requireAdmin,/);
+  assert.match(route, /admin_asset_signed_url_issued/);
+  assert.match(download, /status: 302/);
+  assert.match(download, /"Cache-Control": "private, no-store, max-age=0"/);
+  assert.match(download, /"Referrer-Policy": "no-referrer"/);
+  assert.doesNotMatch(`${source}\n${download}\n${route}`, /\.download\(|arrayBuffer\(|fetchVerifiedAdminAsset|file\.bytes/);
+  assert.doesNotMatch(route, /console\.(?:info|log|error).*?(?:signedUrl|token)/i);
 });
 
 test("printer submission requires a vendor confirmation, readiness, rights review, and an audit entry", async () => {
