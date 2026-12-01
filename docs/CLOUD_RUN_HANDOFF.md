@@ -33,7 +33,7 @@ Windowsでイメージを作る際は `--platform linux/amd64` を指定し、Cl
 | Tasks / parallelism | `1 / 1` | 1実行で最大1注文。DBロックは別途必要で、並列数だけでは重複防止にならない |
 | Cloud Run task timeout | `20m` | 青空文庫取得上限10分、本文Chromium上限180秒、サーバー起動・表紙生成・Storage通信に余裕を置く。最大ページ数で実測し再評価する |
 | Cloud Run retries | `0` | DBリースと最大5回の再試行だけを正とし、プラットフォーム再試行との二重管理を避ける |
-| CPU / memory | `2 / 4Gi` を計測開始値にする | 88ページ成功実績はあるが、Cloud Run上の最大300ページのメモリ・時間は未測定 |
+| CPU / memory | `2 / 4Gi` を計測開始値にする | 88ページ成功実績はあるが、Cloud Run上の新レイアウト最大500ページのメモリ・時間は未測定 |
 | Temporary disk | `1Gi` のephemeral diskを `/app/tmp/pdf-renderer-worker` にmount | Next.js隔離ランタイムの一時コピー先。ディスクは全ユーザーが読み書きでき、Job終了時に破棄される。容量は実行ログで監視する |
 | Scheduler | まずは手動実行1回、その後 `35 * * * *`（毎時35分） | `*/35 * * * *` は35分ごとではなく、各時の00分・35分に動くため間隔が交互に25/35分となる。毎時1回なら30分リースの期限後に再取得でき、アイドル起動費も抑えやすい |
 | Job image | `linux/amd64`、push後のdigest | 可変タグの差し替わりを避ける |

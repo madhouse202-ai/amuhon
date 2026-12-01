@@ -116,7 +116,7 @@ async function main() {
       throw new Error("30MBを超える生成は40MB上限付近の高負荷テストです。事前確認後に --allow-near-limit を付けてください。");
     }
     const pageCount = options.pages === undefined ? 24 : Number(options.pages);
-    if (!isSubmissionPageCount(pageCount)) throw new Error("--pages は現在の入稿条件に合う8ページ単位のページ数を指定してください。");
+    if (!isSubmissionPageCount(pageCount)) throw new Error("--pages は現在の入稿条件に合う2ページ単位（24〜500ページ）のページ数を指定してください。");
     const operationsPerPage = options["complex-ops-per-page"] === undefined ? 0 : Number(options["complex-ops-per-page"]);
     if (!Number.isSafeInteger(operationsPerPage) || operationsPerPage < 0 || operationsPerPage > 10_000) {
       throw new Error("--complex-ops-per-page は0〜10,000の整数にしてください。");
