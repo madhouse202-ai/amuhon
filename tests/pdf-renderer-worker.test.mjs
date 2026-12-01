@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import sharp from "sharp";
 
 import { parsePdfRenderJob } from "../lib/pdf-render-job.ts";
 import { NOTO_SERIF_JP_FONT_SHA256 } from "../lib/final-typography-preview.ts";
+import { createSpreadCoverPreviewBlob, renderSpreadCoverPng } from "../lib/cover-renderer.ts";
+import { calculateCoverLayout, calculateSpineTextLayout } from "../lib/production.ts";
 
 const jobId = "f7728c6d-7af3-4c3c-8ac2-fd49a2dce4db";
 const book = {
@@ -28,6 +31,65 @@ const validJob = {
   works: [{ id: "000015", title: "作品一", author: "作者一", text: "本文｜漢字《かんじ》の試験。" }],
 };
 
+async function renderCoverWithCanvasRecorder(book, pageCount, outputDpi, usePreview = false) {
+  const layout = calculateCoverLayout(pageCount);
+  assert.ok(layout);
+  const textCalls = [];
+  const backgroundFills = [];
+  const context = {
+    fillStyle: "#000000",
+    scale() {},
+    save() {},
+    restore() {},
+    setTransform() {},
+    fillRect(...rect) { backgroundFills.push({ color: this.fillStyle, rect }); },
+    fillText(text, x, y) { textCalls.push({ text, x, y }); },
+    measureText(text) { return { width: Array.from(text).length * 10 }; },
+    strokeRect() {},
+  };
+  const palette = { red: "#9e2f2f", blue: "#315f8f", green: "#47704e" };
+  const background = palette[book.coverColor];
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext(kind) {
+      assert.equal(kind, "2d");
+      return context;
+    },
+    toBlob(callback, type) {
+      sharp({
+        create: {
+          width: this.width,
+          height: this.height,
+          channels: 3,
+          background,
+        },
+      }).png().toBuffer().then(
+        (bytes) => callback(new Blob([bytes], { type })),
+        () => callback(null),
+      );
+    },
+  };
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    createElement(name) {
+      assert.equal(name, "canvas");
+      return canvas;
+    },
+  };
+
+  try {
+    const blob = usePreview
+      ? await createSpreadCoverPreviewBlob(book, pageCount)
+      : await renderSpreadCoverPng(book, pageCount, true, outputDpi);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return { bytes, canvas, layout, textCalls, backgroundFills };
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+}
+
 test("render job accepts only an ordered bounded book and matching preloaded text", () => {
   const parsed = parsePdfRenderJob(validJob);
   assert.ok(parsed);
@@ -48,6 +110,47 @@ test("render job rejects arbitrary render targets, mismatched text, unknown fiel
     mutation(changed);
     assert.equal(parsePdfRenderJob(changed), null);
   }
+});
+
+test("24-page covers omit only unfit spine lettering in preview and print while retaining validated 350dpi output", async () => {
+  const book = { title: "短編本", editor: "編者", coverStyle: "classic", coverColor: "blue" };
+  const layout = calculateCoverLayout(24);
+  assert.ok(layout);
+  assert.equal(calculateSpineTextLayout(24, book.title, book.editor), null);
+
+  const preview = await renderCoverWithCanvasRecorder(book, 24, 96, true);
+  const print = await renderCoverWithCanvasRecorder(book, 24, 350);
+  const spineCenterAt = (rendered) =>
+    (rendered.layout.panels.spine.xMm + rendered.layout.panels.spine.widthMm / 2) /
+    rendered.layout.coverWidthMm * rendered.canvas.width;
+
+  for (const rendered of [preview, print]) {
+    assert.deepEqual(rendered.backgroundFills[0], {
+      color: "#315f8f",
+      rect: [0, 0, layout.coverWidthMm, layout.coverHeightMm],
+    });
+    assert.equal(rendered.textCalls.length, 2, "front title and editor remain; no spine glyph is drawn");
+    assert.ok(rendered.textCalls.every((call) => Math.abs(call.x - spineCenterAt(rendered)) > 1));
+  }
+
+  const metadata = await sharp(Buffer.from(print.bytes)).metadata();
+  assert.equal(metadata.width, layout.pixelWidth);
+  assert.equal(metadata.height, layout.pixelHeight);
+  assert.equal(metadata.density, 350);
+
+  const seventyTwoPage = await renderCoverWithCanvasRecorder(book, 72, 96, true);
+  assert.ok(calculateSpineTextLayout(72, book.title, book.editor));
+  assert.ok(seventyTwoPage.textCalls.length > 2, "spine lettering remains when it fits");
+});
+
+test("PDF worker delegates narrow-spine handling to the cover renderer and keeps PNG validation", async () => {
+  const worker = await readFile(new URL("../lib/pdf-renderer-worker.ts", import.meta.url), "utf8");
+  const coverRenderer = await readFile(new URL("../lib/cover-renderer.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(worker, /cover_spine_text_does_not_fit/);
+  assert.match(worker, /const coverPngBytes = await renderCoverPng\(input\.book, body\.pageCount\)/);
+  assert.match(worker, /validateCoverPng\(coverPngBytes, body\.pageCount\)/);
+  assert.match(coverRenderer, /if \(spineTextLayout\) \{/);
+  assert.match(coverRenderer, /context\.fillRect\(0, 0, layout\.coverWidthMm, heightMm\)/);
 });
 
 test("container and worker keep the browser, font, output, and DB boundaries explicit", async () => {

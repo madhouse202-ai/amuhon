@@ -15,7 +15,7 @@ import {
   type LocalFinalPdfNotoDiagnosticCounts,
 } from "./local-final-pdf.ts";
 import { MAX_ORDER_ASSET_BYTES, validateCoverPng } from "./order-assets.ts";
-import { calculateSpineTextLayout, isSubmissionPageCount } from "./production.ts";
+import { CURRENT_BODY_LAYOUT_VERSION, isSubmissionPageCount } from "./production.ts";
 import { createHash } from "node:crypto";
 
 export type PdfRendererStage =
@@ -59,9 +59,6 @@ async function downloadBytes(download: Download): Promise<Uint8Array> {
 }
 
 async function renderCoverPng(book: BookData, pageCount: number): Promise<Uint8Array> {
-  if (!calculateSpineTextLayout(pageCount, book.title, book.editor)) {
-    throw new Error("cover_spine_text_does_not_fit");
-  }
   const config = resolveFinalPdfRendererConfig();
   const browser = await chromium.launch({
     executablePath: await findFinalPdfChromiumExecutable(config),
@@ -130,8 +127,9 @@ export async function renderPdfRendererJob(
   expectedBodyPdfPageCount: number | null = null,
   onNotoDiagnosticCounts?: (counts: LocalFinalPdfNotoDiagnosticCounts) => void,
 ): Promise<PdfRendererAssetResult> {
+  const layoutVersion = input.book.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
   if (expectedBodyPdfPageCount !== null &&
-      (!isSubmissionPageCount(expectedBodyPdfPageCount) || expectedBodyPdfPageCount > 300)) {
+      !isSubmissionPageCount(expectedBodyPdfPageCount, layoutVersion)) {
     throw new Error("expected_page_count_invalid");
   }
   if (notoFontBytes.byteLength !== NOTO_SERIF_JP_FONT_SIZE_BYTES ||
@@ -146,7 +144,7 @@ export async function renderPdfRendererJob(
     verifyNotoFontUsage: true,
     notoFontBytes,
     blockExternalRequests: true,
-    timeoutMs: 180_000,
+    timeoutMs: 600_000,
     onDiagnosticCode,
     onNotoDiagnosticCounts,
   });

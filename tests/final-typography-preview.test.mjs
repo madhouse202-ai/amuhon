@@ -217,7 +217,7 @@ test("local PDF diagnostic stages emit only fixed start, success, and failure co
     "NOTO_USAGE_CHECK_START", "NOTO_USAGE_CHECK_SUCCESS", "NOTO_USAGE_CHECK_FAILURE",
     "NOTO_FONT_READINESS_SUCCESS", "NOTO_FONT_READINESS_FAILURE",
     "NOTO_BODY_COLUMNS_EMPTY_FAILURE", "NOTO_CDP_FONTS_EMPTY_FAILURE",
-    "NOTO_FALLBACK_FONT_FAILURE", "NOTO_CHECK_EXCEPTION_FAILURE",
+    "NOTO_FALLBACK_FONT_FAILURE", "NOTO_CHECK_EXCEPTION_FAILURE", "PDF_RENDER_DEADLINE_FAILURE",
     "PDF_GENERATION_START", "PDF_GENERATION_SUCCESS", "PDF_GENERATION_FAILURE",
     "A6_PAGE_COUNT_VALIDATION_START", "A6_PAGE_COUNT_VALIDATION_SUCCESS", "A6_PAGE_COUNT_VALIDATION_FAILURE",
   ];
@@ -345,7 +345,7 @@ test("source-page CDP inspection targets every non-empty descendant text node wi
   }), "NOTO_FALLBACK_FONT_FAILURE");
 });
 
-test("D toggle is development-only, starts at serif, and keeps ordinary order PDF on the default path", async () => {
+test("buyer final screen omits developer typography controls while internal rendering keeps the serif default and strict checks", async () => {
   const [page, renderer, orderPage, oldOrderRoute] = await Promise.all([
     readFile(new URL("../app/final/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../lib/local-final-pdf.ts", import.meta.url), "utf8"),
@@ -353,12 +353,10 @@ test("D toggle is development-only, starts at serif, and keeps ordinary order PD
     readFile(new URL("../app/api/dev/order-pdf/route.ts", import.meta.url), "utf8"),
   ]);
   assert.match(page, /useState<FinalBodyTypography>\("serif"\)/);
-  assert.match(page, /process\.env\.NODE_ENV === "development"/);
-  assert.match(page, /開発用・本文書体検証/);
-  assert.match(page, /NOTO_PREVIEW_DIAGNOSTIC_CODES = new Set\(/);
-  assert.match(page, /NOTO_PREVIEW_DIAGNOSTIC_CODES\.has\(result\.diagnosticCode\)/);
+  assert.doesNotMatch(page, /開発用・本文書体検証|D版 Noto Serif JP|selectBodyTypography|saveTypographyPreviewPdf/);
   assert.match(page, /function isIsolatedPdfRenderer\(\): boolean[\s\S]*?__AMUHON_PDF_RENDERER_V1__/);
   assert.match(page, /const allowRendererSnapshot = process\.env\.NODE_ENV === "development" \|\| isIsolatedPdfRenderer\(\);[\s\S]*?if \(allowRendererSnapshot && previewSessionSnapshot === null\)[\s\S]*?sessionStorage\.removeItem\(FINAL_TYPOGRAPHY_SESSION_KEY\)/);
+  assert.match(page, /if \(typographyRequest === "noto-serif-jp"\)/);
   assert.match(page, /bodyTypography === "noto-serif-jp" \? '\"Noto Serif JP\", serif' : "serif"/);
   assert.match(page, /function printFontFamily\(bodyTypography: FinalBodyTypography\)/);
   assert.match(page, /className="print-title-page__content"[\s\S]*?<div\s+data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "title"/);
@@ -371,8 +369,6 @@ test("D toggle is development-only, starts at serif, and keeps ordinary order PD
   assert.match(page, /textCombineUpright: "all"/);
   assert.match(page, /bodyTypography=\{bodyTypography\}/);
   assert.match(page, /works\.map\(\(\{ id, title, author, text \}\)/);
-  assert.match(page, /X-Body-Pdf-Page-Count/);
-  assert.match(page, /reportedRubyCount <= 0/);
   assert.match(renderer, /bodyTypography = options\.bodyTypography \?\? "serif"/);
   assert.match(renderer, /CSS\.getPlatformFontsForNode/);
   assert.match(renderer, /columnCount !== 16/);

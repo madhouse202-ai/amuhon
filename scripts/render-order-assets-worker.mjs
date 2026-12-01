@@ -370,6 +370,7 @@ async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
             logCode(diagnosticCode);
             if (diagnosticCode === "CHROMIUM_FAILURE") transientCode = "worker_unavailable";
             if (diagnosticCode === "LAYOUT_WAIT_TIMEOUT_FAILURE") transientCode = "processing_timeout";
+            if (diagnosticCode === "PDF_RENDER_DEADLINE_FAILURE") transientCode = "processing_timeout";
             if (diagnosticCode === "LAYOUT_PAGE_COUNT_FAILURE") renderFailureCode = "page_count_mismatch";
           },
           expectedPageCount,

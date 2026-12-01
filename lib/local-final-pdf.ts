@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
+import { performance } from "node:perf_hooks";
 import { chromium, type Browser } from "playwright-core";
 
 import type { BookData } from "./book.ts";
@@ -18,6 +19,11 @@ import {
   type FinalPdfRendererConfig,
 } from "./final-pdf-renderer-config.ts";
 import { validateBodyPdf } from "./order-assets.ts";
+import {
+  inspectNotoTargetsBySheet,
+  type NotoPlatformFont,
+} from "./noto-platform-font-inspection.ts";
+import { raceRendererOperationWithDeadline } from "./renderer-deadline.ts";
 
 export type LocalFinalPdfResult = {
   pdfBytes: Uint8Array;
@@ -284,6 +290,7 @@ export const LOCAL_FINAL_PDF_DIAGNOSTIC_CODES = {
   notoFallbackFontFailure: "NOTO_FALLBACK_FONT_FAILURE",
   notoSourcesTextTargetFailure: "NOTO_SOURCES_TEXT_TARGET_FAILURE",
   notoInspectionExceptionFailure: "NOTO_CHECK_EXCEPTION_FAILURE",
+  pdfRenderDeadlineFailure: "PDF_RENDER_DEADLINE_FAILURE",
   pdfStart: "PDF_GENERATION_START",
   pdfSuccess: "PDF_GENERATION_SUCCESS",
   pdfFailure: "PDF_GENERATION_FAILURE",
@@ -399,8 +406,8 @@ export async function renderLocalFinalBodyPdf(
     failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.rendererConfigFailure,
   }, async () => resolveFinalPdfRendererConfig(process.env, process.platform, options.developmentRenderUrl));
   const bodyTypography = options.bodyTypography ?? "serif";
-  const timeoutMs = options.timeoutMs ?? 180_000;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 300_000) {
+  const timeoutMs = options.timeoutMs ?? 600_000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 30_000 || timeoutMs > 600_000) {
     throw new Error("本文PDFレンダラーの制限時間設定が不正です。");
   }
   if (options.blockExternalRequests && !options.preloadedWorks) {
@@ -420,8 +427,32 @@ export async function renderLocalFinalBodyPdf(
   }
   const browserRef: { current: Browser | null } = { current: null };
   let browserTimeout: ReturnType<typeof setTimeout> | null = null;
+  let rendererDeadlineExpired = false;
+  let rendererStage = "chromium-startup";
+  let rendererStartedAt = performance.now();
+  let rendererDeadlineError: Error | null = null;
+  let activeNotoCounts: LocalFinalPdfNotoDiagnosticCounts | null = null;
+  let rejectRendererDeadline: (error: Error) => void = () => undefined;
+  let browserClosePromise: Promise<void> | null = null;
+  const rendererDeadline = new Promise<never>((_resolve, reject) => { rejectRendererDeadline = reject; });
+  void rendererDeadline.catch(() => undefined);
+  const stopBrowser = async () => {
+    if (!browserRef.current) return;
+    if (!browserClosePromise) browserClosePromise = browserRef.current.close().catch(() => undefined);
+    await browserClosePromise;
+  };
+  const runBrowserStage = <T>(
+    codes: DiagnosticStageCodes,
+    operation: () => Promise<T>,
+  ) => runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, codes, () =>
+    raceRendererOperationWithDeadline(
+      operation(),
+      rendererDeadline,
+      (error) => error === rendererDeadlineError,
+      stopBrowser,
+    ));
   try {
-    const { context, page } = await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    const { context, page } = await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.chromiumStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.chromiumSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.chromiumFailure,
@@ -433,8 +464,21 @@ export async function renderLocalFinalBodyPdf(
       });
       browserRef.current = launchedBrowser;
       browserTimeout = setTimeout(() => {
-        void launchedBrowser.close().catch(() => undefined);
+        rendererDeadlineExpired = true;
+        rendererDeadlineError = new Error("renderer_deadline_exceeded");
+        rendererDeadlineError.name = "TimeoutError";
+        reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.pdfRenderDeadlineFailure);
+        const inspected = activeNotoCounts?.inspectedNodeCount ?? 0;
+        const targets = activeNotoCounts
+          ? Object.values(activeNotoCounts.inspectionTargetCountByKind).reduce((sum, count) => sum + count, 0)
+          : 0;
+        console.warn("PDF_RENDER_SAFE_FAILURE stage=" + rendererStage +
+          " exception_type=TimeoutError inspected=" + inspected + " targets=" + targets +
+          " elapsed_ms=" + Math.round(performance.now() - rendererStartedAt));
+        rejectRendererDeadline(rendererDeadlineError);
+        void stopBrowser();
       }, timeoutMs);
+      rendererStartedAt = performance.now();
       const context = await launchedBrowser.newContext({
         viewport: { width: 1440, height: 1000 },
         locale: "ja-JP",
@@ -524,7 +568,8 @@ export async function renderLocalFinalBodyPdf(
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.aozoraHttpErrorObserved);
       });
     }
-    await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    rendererStage = "body-handoff-setup";
+    await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffSetupStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffSetupSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffSetupFailure,
@@ -583,7 +628,8 @@ export async function renderLocalFinalBodyPdf(
       rendererFontAvailable: Boolean(options.notoFontBytes),
     }));
 
-    await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    rendererStage = "navigation";
+    await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.navigationStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.navigationSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.navigationFailure,
@@ -596,7 +642,8 @@ export async function renderLocalFinalBodyPdf(
     });
 
     if (diagnosticsEnabled) {
-      await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+      rendererStage = "body-handoff-verification";
+      await runBrowserStage({
         start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffVerifyStart,
         success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffVerifySuccess,
         failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.handoffVerifyFailure,
@@ -619,7 +666,8 @@ export async function renderLocalFinalBodyPdf(
       });
     }
 
-    const { rubyCount } = await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    rendererStage = "composition";
+    const { rubyCount } = await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutFailure,
@@ -630,6 +678,7 @@ export async function renderLocalFinalBodyPdf(
             Boolean(document.querySelector('[role="alert"]'));
         }, null, { timeout: 120_000 });
       } catch {
+        if (rendererDeadlineExpired && rendererDeadlineError) throw rendererDeadlineError;
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutWaitTimeoutFailure);
         throw new Error("composition_wait_timeout");
       }
@@ -727,7 +776,8 @@ export async function renderLocalFinalBodyPdf(
     });
 
     if (options.verifyNotoFontUsage) {
-      await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+      rendererStage = "noto-inspection";
+      await runBrowserStage({
         start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoStart,
         success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoSuccess,
         failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoFailure,
@@ -747,8 +797,11 @@ export async function renderLocalFinalBodyPdf(
           inspectionTargetCountByKind: createNotoInspectionKindCounts(),
           emptyFontReportCountByKind: createNotoInspectionKindCounts(),
         };
+        activeNotoCounts = counts;
         let specificFailureCode: LocalFinalPdfDiagnosticCode | null = null;
         let countsAvailable = false;
+        const notoStartedAt = performance.now();
+        let notoStage = "font-readiness";
         const refuse = (code: LocalFinalPdfDiagnosticCode): never => {
           specificFailureCode = code;
           reportDiagnosticCode(options.onDiagnosticCode, code);
@@ -779,6 +832,7 @@ export async function renderLocalFinalBodyPdf(
           if (!fontSetReady) refuse(LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoFontReadinessFailure);
           reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoFontReadinessSuccess);
 
+          notoStage = "target-collection";
           const targets = await page.evaluate(() => {
             const hasGlyphText = (value: string) => /[^\s\u200B\uFEFF]/u.test(value);
             const classifyText = (value: string) => {
@@ -899,6 +953,7 @@ export async function renderLocalFinalBodyPdf(
             refuse(LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoBodyColumnsEmptyFailure);
           }
 
+          notoStage = "dom-target-resolution";
           await activeSession.send("DOM.enable");
           await activeSession.send("CSS.enable");
           const { root } = await activeSession.send("DOM.getDocument", { depth: -1, pierce: true });
@@ -1005,24 +1060,34 @@ export async function renderLocalFinalBodyPdf(
           const fallbackRoots: LocalFinalPdfNotoFallbackRoot[] = [];
           const failedRootTargets = new Map<number, LocalFinalPdfNotoFallbackRoot>();
           const isNotoUsedFont = isNotoSerifJpRenderedFont;
+          notoStage = "cdp-font-inspection";
+          const candidateInspectionTargetCount = targets.glyphColumnIndexes.length +
+            targets.representativeCellIndexes.length + (targets.representativeRubyIndex >= 0 ? 1 : 0) +
+            targets.layoutTextRoots.length + sourceTextNodeTargets.length;
+          if (inspectionTargets.size !== candidateInspectionTargetCount) {
+            throw new Error("noto_inspection_target_duplicate");
+          }
           const orderedInspectionTargets = [...inspectionTargets.values()].sort((a, b) => a.sheetIndex - b.sheetIndex);
-          let paintedSheetIndex = -1;
-          for (const target of orderedInspectionTargets) {
-            if (target.sheetIndex !== paintedSheetIndex) {
-              await activeSession.send("DOM.scrollIntoViewIfNeeded", { nodeId: sheetNodeIds[target.sheetIndex] });
+          const inspectedNodeCount = await inspectNotoTargetsBySheet(
+            orderedInspectionTargets,
+            async (sheetIndex) => {
+              await activeSession.send("DOM.scrollIntoViewIfNeeded", { nodeId: sheetNodeIds[sheetIndex] });
               await page.evaluate(() => new Promise<void>((resolve) => {
                 requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
               }));
-              paintedSheetIndex = target.sheetIndex;
-            }
-            const { fonts } = await activeSession.send("CSS.getPlatformFontsForNode", { nodeId: target.nodeId });
-            const usedFonts = (fonts as Array<{ familyName?: string; postScriptName?: string; glyphCount?: number; isCustomFont?: boolean }>)
-              .filter((font) => Number(font.glyphCount) > 0);
+            },
+            async (target) => {
+              const response = await activeSession.send("CSS.getPlatformFontsForNode", { nodeId: target.nodeId });
+              if (!Array.isArray(response.fonts)) throw new Error("noto_cdp_font_report_invalid");
+              return response.fonts as NotoPlatformFont[];
+            },
+            (target, reportedFonts) => {
+            const usedFonts = reportedFonts.filter((font) => Number(font.glyphCount) > 0);
             counts.inspectedNodeCount += 1;
             if (usedFonts.length === 0) {
               counts.emptyFontReportCount += 1;
               counts.emptyFontReportCountByKind[target.kind] += 1;
-              continue;
+              return;
             }
             const fallbackFonts = usedFonts.filter((font) => !isNotoUsedFont(font));
             if (fallbackFonts.length > 0) {
@@ -1037,9 +1102,14 @@ export async function renderLocalFinalBodyPdf(
               fallbackRoots.push(safeRoot);
               failedRootTargets.set(target.nodeId, safeRoot);
             }
+            },
+          );
+          if (inspectedNodeCount !== inspectionTargets.size || counts.inspectedNodeCount !== inspectionTargets.size) {
+            throw new Error("noto_cdp_inspection_incomplete");
           }
 
           if (counts.fallbackFontNodeCount > 0) {
+            notoStage = "fallback-diagnostic";
             const details: LocalFinalPdfNotoDiagnosticDetails = {
               expectedNodeCount: inspectionTargets.size,
               fallbackRootCount: fallbackRoots.length,
@@ -1185,22 +1255,33 @@ export async function renderLocalFinalBodyPdf(
               // Diagnostic delivery must not change the PDF validation result.
             }
           }
+          notoStage = "classification";
           const failureCode = classifyNotoFontUsageFailure(true, counts);
           if (failureCode) refuse(failureCode);
           reportNotoDiagnosticCounts(options.onNotoDiagnosticCounts, counts);
         } catch (error) {
-          if (!specificFailureCode) {
+          if (!rendererDeadlineExpired) {
+            const exceptionType = error instanceof Error && /^[A-Za-z0-9_]{1,40}$/.test(error.name)
+              ? error.name
+              : "UnknownError";
+            const targetCount = Object.values(counts.inspectionTargetCountByKind)
+              .reduce((sum, count) => sum + count, 0);
+            console.warn("NOTO_SAFE_FAILURE stage=" + notoStage + " exception_type=" + exceptionType +
+              " inspected=" + counts.inspectedNodeCount + " targets=" + targetCount +
+              " elapsed_ms=" + Math.round(performance.now() - notoStartedAt));
+          }
+          if (!specificFailureCode && !rendererDeadlineExpired) {
             specificFailureCode = LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoInspectionExceptionFailure;
             reportDiagnosticCode(options.onDiagnosticCode, specificFailureCode);
-            if (countsAvailable) reportNotoDiagnosticCounts(options.onNotoDiagnosticCounts, counts);
           }
+          if (countsAvailable) reportNotoDiagnosticCounts(options.onNotoDiagnosticCounts, counts);
           if (error instanceof Error && error.message === NOTO_SERIF_JP_UNAVAILABLE_MESSAGE) throw error;
           throw new Error(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE);
         } finally {
           try {
             if (session) await session.detach();
           } catch {
-            if (!specificFailureCode) {
+            if (!specificFailureCode && !rendererDeadlineExpired) {
               specificFailureCode = LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoInspectionExceptionFailure;
               reportDiagnosticCode(options.onDiagnosticCode, specificFailureCode);
               if (countsAvailable) reportNotoDiagnosticCounts(options.onNotoDiagnosticCounts, counts);
@@ -1209,11 +1290,13 @@ export async function renderLocalFinalBodyPdf(
           }
         }
       });
+      activeNotoCounts = null;
     } else {
       reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.notoSkipped);
     }
 
-    const { pdfBytes, visualSample } = await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    rendererStage = "pdf-generation";
+    const { pdfBytes, visualSample } = await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.pdfStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.pdfSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.pdfFailure,
@@ -1237,7 +1320,8 @@ export async function renderLocalFinalBodyPdf(
       return { pdfBytes, visualSample };
     });
 
-    const validated = await runLocalFinalPdfDiagnosticStage(options.onDiagnosticCode, {
+    rendererStage = "pdf-validation";
+    const validated = await runBrowserStage({
       start: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.validationStart,
       success: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.validationSuccess,
       failure: LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.validationFailure,
@@ -1251,6 +1335,6 @@ export async function renderLocalFinalBodyPdf(
     return { pdfBytes, pageCount: validated.pageCount, rubyCount, visualSample };
   } finally {
     if (browserTimeout) clearTimeout(browserTimeout);
-    if (browserRef.current) await browserRef.current.close();
+    await stopBrowser();
   }
 }
