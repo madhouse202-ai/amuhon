@@ -117,7 +117,11 @@ export default function PaymentResult({ mode, orderId: rawOrderId, sessionId: ra
       <h1 className="text-3xl font-bold">{paid ? "お支払いを確認しました" : mode === "success" ? "決済結果を確認しています" : "決済画面から戻りました"}</h1>
       {!orderId && <p className="mt-5">注文を確認できません。注文画面からもう一度お確かめください。</p>}
       {orderId && !paid && <p className="mt-5 rounded-lg bg-amber-50 p-4">お支払いを確認しています。確認が完了すると、この画面が自動で切り替わります。</p>}
-      {paid && <p className="mt-5 rounded-lg bg-emerald-50 p-4">お支払いを確認しました。製本の手配状況は注文管理から確認できます。</p>}
+      {paid && <section role="status" aria-live="polite" className="mt-5 rounded-lg border border-emerald-300 bg-emerald-50 p-5">
+        <h2 className="text-xl font-bold">注文完了</h2>
+        <p className="mt-2">決済と注文記録を確認しました。この画面を再読み込みしても、同じ注文を照合するだけで新しい注文や決済は作成されません。</p>
+        <p className="mt-2">次の手順：運営側が注文管理で本文PDF・表紙の生成状況と手配状況を確認します。購入者側で決済をやり直す必要はありません。</p>
+      </section>}
       {state?.filesVerified && Number.isSafeInteger(state.quotedAmountYen) && (
         <p className="mt-4">本文 {state.pageCount}ページ・税込送料込み {new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY" }).format(state.quotedAmountYen as number)}</p>
       )}

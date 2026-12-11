@@ -317,6 +317,7 @@ export default function CreatePage() {
   const [authorHasMore, setAuthorHasMore] = useState(false);
   const authorRequestIdRef = useRef(0);
   const authorWorksHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const pendingAuthorFocusRef = useRef(false);
   const [isLoadingShelf, setIsLoadingShelf] = useState(true);
   const [isLoadingAuthorWorks, setIsLoadingAuthorWorks] = useState(false);
   const [shelfError, setShelfError] = useState("");
@@ -437,6 +438,7 @@ export default function CreatePage() {
 
   const requestAuthorWorks = useCallback(async (personId: string, offset = 0, append = false) => {
     const requestId = ++authorRequestIdRef.current;
+    if (!append) pendingAuthorFocusRef.current = true;
     setAuthorError("");
     setIsLoadingAuthorWorks(true);
     try {
@@ -451,17 +453,6 @@ export default function CreatePage() {
       setAuthorWorks((current) => append ? [...current, ...(result.works as Work[])] : result.works as Work[]);
       setAuthorOffset(result.nextOffset as number);
       setAuthorHasMore(result.hasMore);
-      if (!append) {
-        window.requestAnimationFrame(() => {
-          const heading = authorWorksHeadingRef.current;
-          if (!heading || !heading.isConnected) return;
-          heading.focus({ preventScroll: true });
-          heading.scrollIntoView({
-            behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-            block: "start",
-          });
-        });
-      }
     } catch {
       if (requestId !== authorRequestIdRef.current) return;
       setAuthorError("作品を読み込めませんでした。通信状態を確認して、再試行してください。");
@@ -469,6 +460,29 @@ export default function CreatePage() {
       if (requestId === authorRequestIdRef.current) setIsLoadingAuthorWorks(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (shelfMode !== "author-works") {
+      pendingAuthorFocusRef.current = false;
+      return;
+    }
+    if (!pendingAuthorFocusRef.current || isLoadingAuthorWorks) return;
+    const heading = authorWorksHeadingRef.current;
+    if (!heading?.isConnected) return;
+    pendingAuthorFocusRef.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (!heading.isConnected) return;
+      heading.focus({ preventScroll: true });
+      const bounds = heading.getBoundingClientRect();
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+        heading.scrollIntoView({
+          block: "nearest",
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [shelfMode, isLoadingAuthorWorks, authorWorks, authorError]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void requestDiscovery(); }, 0);
@@ -679,6 +693,8 @@ export default function CreatePage() {
         <h1 className="mt-4 text-3xl font-bold sm:text-4xl">
           本を編み始める
         </h1>
+
+        {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定の非公開テストです。初期30作家候補から選書できます。公開・販売の権利承認は行わず、Stripe test mode以外の決済はできません。</p>}
 
         <p className="mt-6 text-lg leading-8 text-stone-600">
           ここから、あなたの一冊をつくっていきます。

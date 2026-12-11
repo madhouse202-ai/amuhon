@@ -48,6 +48,7 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
   try {
     for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
       const page = await browser.newPage({ viewport });
+      await page.emulateMedia({ reducedMotion: "reduce" });
       const requestedLists = [];
       const requestedAuthorIds = [];
       await page.route("**/api/works**", async (route) => {
@@ -108,13 +109,30 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
       await page.getByRole("button", { name: "もから始まる作家一覧" }).click();
       const authorResult = page.getByRole("button", { name: /茂木 一郎/ });
       await authorResult.waitFor();
+      await authorResult.click();
       assert.ok(requestedLists.some((entry) => entry.browse === "authors" && entry.letter === "も"));
       const authorHeading = page.getByRole("heading", { name: "茂木 一郎" });
       await authorHeading.waitFor();
-      await page.waitForFunction(() => {
-        const heading = [...document.querySelectorAll("h3")].find((element) => element.textContent === "茂木 一郎");
-        return heading !== undefined && heading.getBoundingClientRect().top >= 0 && heading.getBoundingClientRect().top < window.innerHeight / 3;
-      });
+      try {
+        await page.waitForFunction(() => {
+          const heading = [...document.querySelectorAll("h3")].find((element) => element.textContent === "茂木 一郎");
+          return heading !== undefined && document.activeElement === heading && heading.getBoundingClientRect().top >= 0 && heading.getBoundingClientRect().bottom <= window.innerHeight;
+        });
+      } catch (error) {
+        const position = await page.evaluate(() => {
+          const heading = [...document.querySelectorAll("h3")].find((element) => element.textContent === "茂木 一郎");
+          return {
+            scrollY: window.scrollY,
+            top: heading?.getBoundingClientRect().top ?? null,
+            bottom: heading?.getBoundingClientRect().bottom ?? null,
+            viewportHeight: window.innerHeight,
+            scrollHeight: document.documentElement.scrollHeight,
+            bodyScrollHeight: document.body.scrollHeight,
+            activeHeading: document.activeElement === heading,
+          };
+        });
+        throw new Error(`author heading did not reach expected position: ${JSON.stringify(position)}`, { cause: error });
+      }
       assert.equal(await authorHeading.evaluate((element) => document.activeElement === element), true,
         "author result heading receives focus after loading for keyboard users");
       assert.deepEqual(requestedAuthorIds, ["000999"], "author work requests use the official person ID");

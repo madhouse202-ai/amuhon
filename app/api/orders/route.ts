@@ -109,6 +109,9 @@ function getRateLimitIdentity(request: Request): string | null {
 }
 
 export async function POST(request: Request) {
+  if (process.env.AMUHON_PRIVATE_DEMO === "1") {
+    return errorResponse("非公開の本棚確認中です。テスト注文はまだ利用できません。", 503);
+  }
   if (!isLegacyBuyerAssetFlowEnabled()) {
     return errorResponse("印刷データをサーバーで安全に準備する注文機能を整備中です。入力内容は保存されていません。", 503);
   }

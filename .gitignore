@@ -15,13 +15,18 @@
 
 # next.js
 /.next/
+/.next-private-demo-*/
 /out/
 /tmp/final-pdf-poc/
 /tmp/final-typography-comparison/
 /tmp/final-toc-comparison/
 /tmp/pdf-renderer-worker/
+/tmp/
 /.local-assets/fonts/
 /.local-assets/rights-review/
+
+# Private handoff patches stay local; source changes are committed separately.
+/private-owner-order-flow-handoff-*.patch
 
 # production
 /build

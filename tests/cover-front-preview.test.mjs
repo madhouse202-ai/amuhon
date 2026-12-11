@@ -51,4 +51,15 @@ test("cover preview is always available and survives title/editor edits without 
   assert.match(preview, /JSON\.stringify\(\[title, editor, coverStyle, coverColor, pageCount\]\)/);
   assert.match(preview, /createSpreadCoverPreviewBlob\(\{ title, editor, coverStyle, coverColor \}, pageCount\)/);
   assert.match(preview, /alt="表表紙・背表紙・裏表紙の全体プレビュー"/);
+  assert.match(preview, /PREVIEW_RENDER_DEBOUNCE_MS = 160/);
+  assert.match(preview, /aria-busy=\{!current\}/);
+  assert.match(preview, /preview\?\.url && !current/);
+});
+
+test("front cover preview debounces typing and keeps the last rendered cover stable while updating", async () => {
+  const front = await source("../app/cover-front-preview.tsx");
+  assert.match(front, /PREVIEW_RENDER_DEBOUNCE_MS = 160/);
+  assert.match(front, /aria-busy=\{!currentPreview\}/);
+  assert.match(front, /preview\?\.url && !currentPreview/);
+  assert.match(front, /previewUrlsRef/);
 });

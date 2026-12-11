@@ -37,7 +37,7 @@ const emptyCustomer: OrderCustomer = {
   email: "",
 };
 
-type SavedDraft = { id: string; status: "draft" | "preparing" | "ready_for_payment"; createdAt: string };
+type SavedDraft = { id: string; status: string; createdAt: string };
 type CheckoutSummary = {
   status?: string;
   pageCount?: number | null;
@@ -71,11 +71,12 @@ type OrderFiles = { bodyPdf: File; coverPng: File };
 
 const ORDER_FLOW_STEPS = ["本の確認", "配送先", "価格確定", "決済"] as const;
 
-function OrderFlowSteps({ currentStep }: { currentStep: 1 | 2 | 3 | 4 }) {
+function OrderFlowSteps({ currentStep, privateTest = false }: { currentStep: 1 | 2 | 3 | 4; privateTest?: boolean }) {
+  const labels = privateTest ? ["本の確認", "本人限定テスト", "価格確定", "Stripe test"] as const : ORDER_FLOW_STEPS;
   return (
     <nav aria-label="注文の工程" className="mb-5">
       <ol className="grid grid-cols-4 gap-1.5 text-center text-[11px] sm:gap-2 sm:text-sm">
-        {ORDER_FLOW_STEPS.map((label, index) => {
+        {labels.map((label, index) => {
           const step = index + 1;
           const current = step === currentStep;
           const complete = step < currentStep;
@@ -99,6 +100,7 @@ function OrderFlowSteps({ currentStep }: { currentStep: 1 | 2 | 3 | 4 }) {
 export default function OrderPage() {
   const router = useRouter();
   const [book, setBook] = useState<BookData | null>(null);
+  const [privateStagingTestMode, setPrivateStagingTestMode] = useState(false);
   const [customer, setCustomer] = useState<OrderCustomer>(emptyCustomer);
   const [fieldErrors, setFieldErrors] = useState<OrderFieldErrors>({});
   const [step, setStep] = useState<"form" | "confirm">("form");
@@ -121,12 +123,15 @@ export default function OrderPage() {
   const idempotencyKeyRef = useRef<string | null>(null);
   const actionInProgressRef = useRef(false);
   const directAttemptIdRef = useRef<string | null>(null);
-  const usesDirectUpload = DIRECT_UPLOAD_EXPERIMENT && uploadMode === "manual";
+  const usesDirectUpload = !privateStagingTestMode && DIRECT_UPLOAD_EXPERIMENT && uploadMode === "manual";
 
   useEffect(() => {
     if (!draft || !filesSaved) return;
     let active = true;
-    void fetch(`/api/orders/${encodeURIComponent(draft.id)}/status`, { cache: "no-store", credentials: "same-origin" })
+    const statusPath = privateStagingTestMode
+      ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/status`
+      : `/api/orders/${encodeURIComponent(draft.id)}/status`;
+    void fetch(statusPath, { cache: "no-store", credentials: "same-origin" })
       .then(async (response) => {
         if (!response.ok) throw new Error("status_unavailable");
         return await response.json() as CheckoutSummary;
@@ -134,15 +139,18 @@ export default function OrderPage() {
       .then((summary) => { if (active) setCheckoutSummary(summary); })
       .catch(() => { if (active) setCheckoutSummary(null); });
     return () => { active = false; };
-  }, [draft, filesSaved]);
+  }, [draft, filesSaved, privateStagingTestMode]);
 
   async function beginStripeCheckout() {
-    if (!draft || !checkoutSummary?.canCheckout || DIRECT_UPLOAD_EXPERIMENT || actionInProgressRef.current) return;
+    if (!draft || !checkoutSummary?.canCheckout || (DIRECT_UPLOAD_EXPERIMENT && !privateStagingTestMode) || actionInProgressRef.current) return;
     actionInProgressRef.current = true;
     setSaving(true);
     setError("");
     try {
-      const response = await fetch(`/api/orders/${encodeURIComponent(draft.id)}/checkout`, {
+      const checkoutPath = privateStagingTestMode
+        ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/checkout`
+        : `/api/orders/${encodeURIComponent(draft.id)}/checkout`;
+      const response = await fetch(checkoutPath, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
@@ -150,7 +158,9 @@ export default function OrderPage() {
       });
       const result = await response.json() as { checkoutUrl?: unknown; checkoutHost?: unknown; alreadyPaid?: boolean; error?: string };
       if (response.ok && result.alreadyPaid === true) {
-        router.replace(`/order/success?order_id=${encodeURIComponent(draft.id)}`);
+        router.replace(privateStagingTestMode
+          ? `/order/private-test-result?order_id=${encodeURIComponent(draft.id)}`
+          : `/order/success?order_id=${encodeURIComponent(draft.id)}`);
         return;
       }
       if (!response.ok || typeof result.checkoutUrl !== "string") throw new Error(result.error ?? "決済を開始できませんでした。");
@@ -172,7 +182,10 @@ export default function OrderPage() {
     if (!draft || checkingCheckoutStatus) return;
     setCheckingCheckoutStatus(true);
     try {
-      const response = await fetch(`/api/orders/${encodeURIComponent(draft.id)}/status`, {
+      const statusPath = privateStagingTestMode
+        ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/status`
+        : `/api/orders/${encodeURIComponent(draft.id)}/status`;
+      const response = await fetch(statusPath, {
         cache: "no-store", credentials: "same-origin",
       });
       if (!response.ok) throw new Error("status_unavailable");
@@ -190,6 +203,8 @@ export default function OrderPage() {
     // Browser storage is read after mount; delivery information is never persisted there.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setBook(currentBook);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    setPrivateStagingTestMode(process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && loopback);
     try {
       const savedIdempotencyKey = sessionStorage.getItem(ORDER_IDEMPOTENCY_SESSION_KEY);
       if (savedIdempotencyKey && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(savedIdempotencyKey)) {
@@ -251,6 +266,10 @@ export default function OrderPage() {
   function continueToConfirmation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (privateStagingTestMode) {
+      setStep("confirm");
+      return;
+    }
     const result = validateOrderCustomer(customer);
     setFieldErrors(result.errors);
     if (!result.customer) return;
@@ -335,7 +354,10 @@ export default function OrderPage() {
     const form = new FormData();
     form.append("bodyPdf", files.bodyPdf);
     form.append("coverPng", files.coverPng);
-    const response = await fetch(`/api/orders/${encodeURIComponent(target.id)}/files`, {
+    const filesPath = privateStagingTestMode
+      ? `/api/private-staging-order-flow/${encodeURIComponent(target.id)}/files`
+      : `/api/orders/${encodeURIComponent(target.id)}/files`;
+    const response = await fetch(filesPath, {
       method: "POST",
       body: form,
     });
@@ -345,10 +367,12 @@ export default function OrderPage() {
     }
     setFilesSaved(true);
     setError("");
-    try {
-      sessionStorage.removeItem(ORDER_IDEMPOTENCY_SESSION_KEY);
-    } catch {
-      // Session storage is optional; no address or contact data is stored there.
+    if (!privateStagingTestMode) {
+      try {
+        sessionStorage.removeItem(ORDER_IDEMPOTENCY_SESSION_KEY);
+      } catch {
+        // Session storage is optional; no address or contact data is stored there.
+      }
     }
   }
 
@@ -554,10 +578,21 @@ export default function OrderPage() {
         } catch {
           // The in-memory key still protects retries until this page is closed.
         }
-        const response = await fetch("/api/orders", {
+        const response = await fetch(privateStagingTestMode ? "/api/private-staging-order-flow" : "/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+          body: JSON.stringify(privateStagingTestMode ? {
+            idempotencyKey: idempotencyKeyRef.current,
+            book: {
+              title: book.title,
+              editor: book.editor,
+              coverStyle: book.coverStyle,
+              coverColor: book.coverColor,
+              productionLayoutVersion: book.productionLayoutVersion,
+              works: book.works.map(({ id, title, author, cardUrl, textUrl, xhtmlUrl }) => ({ id, title, author, cardUrl, textUrl, xhtmlUrl })),
+            },
+            declaredBodyPdfPageCount: declaredPageCount,
+          } : {
             idempotencyKey: idempotencyKeyRef.current,
             customer,
             book: {
@@ -572,7 +607,8 @@ export default function OrderPage() {
         });
         const result = await response.json() as {
           error?: string;
-          order?: SavedDraft;
+          duplicate?: boolean;
+          order?: SavedDraft & { status?: string };
           fields?: OrderFieldErrors;
         };
         if (!response.ok || !result.order) {
@@ -581,6 +617,14 @@ export default function OrderPage() {
         }
         targetDraft = result.order;
         setDraft(targetDraft);
+        if (privateStagingTestMode && result.duplicate && result.order.status && result.order.status !== "draft") {
+          if (result.order.status === "paid" || result.order.status === "assets_ready") {
+            router.replace(`/order/private-test-result?order_id=${encodeURIComponent(targetDraft.id)}`);
+            return;
+          }
+          setFilesSaved(true);
+          return;
+        }
         if (usesDirectUpload) {
           directAttemptIdRef.current ??= crypto.randomUUID();
           persistDirectUploadState(targetDraft, directAttemptIdRef.current, false);
@@ -620,7 +664,7 @@ export default function OrderPage() {
   const priceLabel = priceUnavailable
     ? "未設定（このページ数は現在注文できません）"
     : confirmedPrice
-    ? `${confirmedPrice}（税込・送料込み）`
+    ? privateStagingTestMode ? `${confirmedPrice}（Stripe test・配送なし）` : `${confirmedPrice}（税込・送料込み）`
     : filesSaved
       ? "確認中（本の内容を確認しています）"
       : "確認中（本の内容を確認後に確定）";
@@ -631,7 +675,8 @@ export default function OrderPage() {
   if (draft) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
-        <OrderFlowSteps currentStep={activeOrderStep} />
+        <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
+        {privateStagingTestMode && <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定テスト・staging／Stripe test modeです。正式な法務承認は記録せず、住所・連絡先・通知・発送・一般注文には接続しません。</p>}
         <h1 className="text-3xl font-bold">{filesSaved ? "本のデータを受け取りました" : "本のデータを準備します"}</h1>
         <p className="mt-3 rounded-lg bg-amber-50 p-4" aria-live="polite">
           本の内容：{!filesSaved ? "未確認" : usesDirectUpload
@@ -699,22 +744,22 @@ export default function OrderPage() {
         {filesSaved && <p className="mt-3 text-sm text-stone-600" role="status">{usesDirectUpload
           ? "本のデータを受け取りました。内容確認が完了するまで、そのままお待ちください。"
           : "本のデータを受け取りました。価格が表示されたら、お支払いに進めます。"}</p>}
-        {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && checkoutSummary?.canCheckout && (
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary?.canCheckout && (
           <button className="mt-5 min-h-12 w-full break-words rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50 sm:w-auto" type="button" onClick={() => void beginStripeCheckout()} disabled={saving}>
-            {saving ? "お支払い画面を準備中……" : "税込・送料込み価格を確認して決済へ進む"}
+            {saving ? "お支払い画面を準備中……" : privateStagingTestMode ? "Stripeテスト決済へ進む" : "税込・送料込み価格を確認して決済へ進む"}
           </button>
         )}
-        {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && !checkoutSummary && (
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && !checkoutSummary && (
           <button className="mt-4 rounded-lg border border-stone-400 px-5 py-3 disabled:opacity-50" type="button" onClick={() => void retryCheckoutStatus()} disabled={checkingCheckoutStatus}>
             {checkingCheckoutStatus ? "価格を確認中……" : "価格とお支払いの準備状況を再確認"}
           </button>
         )}
-        {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && checkoutSummary && !checkoutSummary.canCheckout && (
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary && !checkoutSummary.canCheckout && (
           <p className="mt-4 text-sm text-amber-800">{priceUnavailable
             ? "301〜500ページの販売価格は未設定のため、決済へ進めません。価格が確定するまで注文は保留となります。"
             : "お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。"}</p>
         )}
-        {filesSaved && !DIRECT_UPLOAD_EXPERIMENT && error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
         {filesSaved && usesDirectUpload && error && <p role="alert" className="mt-3 text-red-700">{error}</p>}
         {filesSaved && usesDirectUpload &&
           (validationJobState === "not_registered" || validationJobState === "registration_failed") && (
@@ -759,10 +804,13 @@ export default function OrderPage() {
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
       <Link href="/final" className="inline-flex min-h-11 items-center py-2 text-sm font-medium underline underline-offset-4">完成した本の確認に戻る</Link>
       <div className="mt-5">
-        <OrderFlowSteps currentStep={activeOrderStep} />
-        <h1 className="text-3xl font-bold">注文内容と配送先</h1>
-        <p className="mt-2 text-sm text-stone-600">会員登録は不要です。価格はファイル検証後にサーバーで確定します。</p>
+        <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
+        <h1 className="text-3xl font-bold">{privateStagingTestMode ? "本人限定テスト注文" : "注文内容と配送先"}</h1>
+        <p className="mt-2 text-sm text-stone-600">{privateStagingTestMode
+          ? "選書・本文・表紙・価格を確認するstaging専用テストです。住所・連絡先を保存せず、Stripe test modeで決済状態を確認します。"
+          : "会員登録は不要です。価格はファイル検証後にサーバーで確定します。"}</p>
       </div>
+      {privateStagingTestMode && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">共通の作品利用方針はdraft / unconfirmedのままです。前回の弁護士相談は本人申告としてのみ記録し、法務承認・一般公開・本番決済は行いません。</p>}
 
       <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5" aria-label="注文する本">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -784,6 +832,13 @@ export default function OrderPage() {
 
       {step === "form" ? (
         <form className="mt-8 space-y-5" onSubmit={continueToConfirmation} noValidate>
+          {privateStagingTestMode ? (
+            <section className="rounded-xl border border-amber-300 bg-amber-50 p-5">
+              <h2 className="text-xl font-bold">配送なしの本人限定テスト</h2>
+              <p className="mt-2 text-sm">配送先や連絡先は入力・送信しません。テスト決済後の通知と発送は停止し、印刷ファイルは本人限定の運営画面から取得します。</p>
+              <button className="mt-4 min-h-12 rounded-lg bg-stone-900 px-6 py-3 font-bold text-white" type="submit">本の内容を確認する</button>
+            </section>
+          ) : <>
           <div>
             <p className="text-sm font-semibold text-stone-500">次の工程</p>
             <h2 className="mt-1 text-xl font-bold">配送先・連絡先を入力</h2>
@@ -804,11 +859,13 @@ export default function OrderPage() {
           {field("email", "メールアドレス", "email", { autoComplete: "email", inputMode: "email" })}
           <p className="text-sm text-stone-600">入力内容は確認後に送信されます。入力中の配送先情報はブラウザーへ保存しません。</p>
           <button className="min-h-12 w-full rounded-lg bg-stone-900 px-6 py-3 font-bold text-white sm:w-auto" type="submit">配送先を確認する</button>
+          </>}
         </form>
       ) : (
         <section className="mt-8" aria-labelledby="confirm-heading">
           <p className="text-sm font-semibold text-stone-500">次の工程：本の内容を確認</p>
-          <h2 id="confirm-heading" className="mt-1 text-xl font-bold">配送先を確認</h2>
+          <h2 id="confirm-heading" className="mt-1 text-xl font-bold">{privateStagingTestMode ? "作品・ページ・表紙を確認" : "配送先を確認"}</h2>
+          {privateStagingTestMode ? <p className="mt-4 rounded-xl bg-stone-50 p-5">このテストでは住所・連絡先を収集せず、注文・決済は本人限定の別記録に保存します。通知、発送、業務注文台帳への登録はありません。</p> :
           <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-stone-50 p-5 sm:grid-cols-2">
             <dt>氏名</dt><dd className="break-words">{customer.name}</dd>
             <dt>郵便番号</dt><dd className="break-words">{customer.postalCode}</dd>
@@ -817,8 +874,10 @@ export default function OrderPage() {
             <dt>番地・建物名</dt><dd className="break-words">{customer.address}</dd>
             <dt>電話番号</dt><dd className="break-words">{customer.phone}</dd>
             <dt>メールアドレス</dt><dd className="break-words">{customer.email}</dd>
-          </dl>
-          <p className="mt-4 rounded-lg bg-amber-50 p-4">本文と表紙の確認後に、税込・送料込みの価格が表示されます。確認が終わるまでお支払いには進めません。</p>
+          </dl>}
+          <p className="mt-4 rounded-lg bg-amber-50 p-4">{privateStagingTestMode
+            ? "本文と表紙の検証後に、配送なしのテスト価格を表示します。内容と金額の確認が終わるまで決済へ進めません。"
+            : "本文と表紙の確認後に、税込・送料込みの価格が表示されます。確認が終わるまでお支払いには進めません。"}</p>
           {AUTO_FILE_GENERATION_ENABLED && uploadMode === "automatic" && (
             <button type="button" onClick={() => setUploadMode("manual")} disabled={saving} className="mt-5 min-h-11 text-sm text-stone-600 underline underline-offset-4 disabled:opacity-50">
               すでに作成した本のデータを使う

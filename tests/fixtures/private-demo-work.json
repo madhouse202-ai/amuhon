@@ -1,0 +1,43 @@
+{
+  "id": "001927",
+  "title": "注文の多い料理店",
+  "titleReading": "ちゅうもんのおおいりょうりてん",
+  "sortReading": "ちゆうもんのおおいりようりてん",
+  "author": "宮沢 賢治",
+  "cardUrl": "https://www.aozora.gr.jp/cards/000081/card1927.html",
+  "textUrl": "https://www.aozora.gr.jp/cards/000081/files/1927_ruby_17835.zip",
+  "xhtmlUrl": "https://www.aozora.gr.jp/cards/000081/files/1927_17906.html",
+  "contributors": [
+    {
+      "name": "宮沢 賢治",
+      "role": "著者",
+      "reading": "みやざわ けんじ",
+      "personIds": [
+        "000081"
+      ],
+      "copyrightFlags": [
+        "なし"
+      ],
+      "missingCopyrightFlagRows": 0
+    }
+  ],
+  "sourceMetadata": {
+    "firstPublication": "「イーハトヴ童話　注文の多い料理店」盛岡市杜陵出版部・東京光原社、1924（大正13）年12月1日",
+    "baseText": "宮沢賢治全集8",
+    "basePublisher": "ちくま文庫、筑摩書房",
+    "inputter": "土屋隆",
+    "proofreader": "noriko saito"
+  },
+  "workCopyrightFlags": [
+    "なし"
+  ],
+  "missingWorkCopyrightFlagRows": 0,
+  "catalogPersonCopyrightFlags": [
+    "なし"
+  ],
+  "missingPersonCopyrightFlagRows": 0,
+  "incompleteContributorRows": 0,
+  "sourceMetadataConflicts": [],
+  "catalogIssues": [],
+  "catalogRowCount": 1
+}

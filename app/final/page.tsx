@@ -47,6 +47,12 @@ function printFontFamily(bodyTypography: FinalBodyTypography): string {
   return bodyTypography === "noto-serif-jp" ? '"Noto Serif JP", serif' : "serif";
 }
 
+function printHeadingFontFamily(bodyTypography: FinalBodyTypography): string {
+  return process.env.NODE_ENV === "development" || isIsolatedPdfRenderer()
+    ? '"Noto Serif JP", serif'
+    : printFontFamily(bodyTypography);
+}
+
 const PAGE_WIDTH = "105mm";
 const PAGE_HEIGHT = "148mm";
 
@@ -235,6 +241,8 @@ function TitlePage({
             fontSize: "13pt",
             lineHeight: 1.8,
             letterSpacing: "0.04em",
+            fontFamily: printHeadingFontFamily(bodyTypography),
+            fontWeight: 400,
           }}
         >
           {title}
@@ -247,6 +255,8 @@ function TitlePage({
               fontSize: "8pt",
               color: "#555",
               lineHeight: 1.8,
+              fontFamily: printHeadingFontFamily(bodyTypography),
+              fontWeight: 400,
             }}
           >
             {author}
@@ -286,7 +296,7 @@ function TableOfContents({
           gap: "3mm",
           writingMode: "vertical-rl",
           textOrientation: "upright",
-          fontFamily: printFontFamily(bodyTypography),
+          fontFamily: printHeadingFontFamily(bodyTypography),
           boxSizing: "border-box",
           padding: "12mm",
         }}
@@ -732,11 +742,15 @@ export default function FinalPage() {
         }
       }
 
-      if (typographyRequest === "noto-serif-jp") {
+      const loadPinnedHeadingFont =
+        process.env.NODE_ENV === "development" || isIsolatedPdfRenderer();
+      if (loadPinnedHeadingFont || typographyRequest === "noto-serif-jp") {
         try {
           await ensureNotoSerifJpLoaded();
           if (!active) return;
-          setBodyTypography("noto-serif-jp");
+          if (typographyRequest === "noto-serif-jp") {
+            setBodyTypography("noto-serif-jp");
+          }
         } catch {
           if (active) {
             setError(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE);
@@ -1093,6 +1107,7 @@ export default function FinalPage() {
           <CreationProgress currentStep={3} />
           <h1 className="text-2xl font-bold">本の完成を確認</h1>
           <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。価格は入稿ファイルの検証後にサーバーで確定します。</p>
+          {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
           {canPrint && (
             <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-label="完成した本の内容">
               <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -1156,7 +1171,7 @@ export default function FinalPage() {
               </button>
             </div>
           )}
-          {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">印刷用データはブラウザーへ渡しません。ご注文後に製造用データを生成し、管理された保管先へ保存します。</p>}
+          {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">{process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" ? "本人限定テストでは印刷データをローカルの隔離先に保存し、運営画面から取得できます。発送は行いません。" : "印刷用データはブラウザーへ渡しません。ご注文後に製造用データを生成し、管理された保管先へ保存します。"}</p>}
           {canPrint && !submissionPageCountValid && (
             <p role="alert" className="mt-4 text-red-800">
               現在のページ数では製本用データを準備できません。作品を追加・削除してページ数を調整してください。

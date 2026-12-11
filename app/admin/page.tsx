@@ -3,6 +3,9 @@ import Link from "next/link";
 
 import { AdminLogoutButton } from "./admin-logout-button.tsx";
 import { AdminOrdersClient } from "./orders/orders-client.tsx";
+import { PrivateStagingTestOrdersClient } from "./orders/private-staging-test-orders-client.tsx";
+import { PrivateStagingOrderFlowClient } from "./orders/private-staging-order-flow-client.tsx";
+import { PrivateDemoScopeModerationClient } from "./orders/private-demo-scope-moderation-client.tsx";
 import { requireAdmin } from "../../lib/admin-auth.ts";
 
 export const dynamic = "force-dynamic";
@@ -16,5 +19,8 @@ export default async function AdminPage() {
   return <main className="mx-auto min-h-screen max-w-6xl px-6 py-10">
     <header className="flex items-center justify-between"><div><p className="text-sm text-stone-500">編む本 運営者用</p><h1 className="mt-1 text-3xl font-bold">注文管理</h1><Link href="/admin/author-cohorts" className="mt-2 inline-block text-sm underline">作家コホート候補を管理</Link></div><AdminLogoutButton /></header>
     <AdminOrdersClient />
+    <PrivateStagingTestOrdersClient />
+    <PrivateStagingOrderFlowClient />
+    <PrivateDemoScopeModerationClient />
   </main>;
 }

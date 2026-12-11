@@ -10,6 +10,7 @@ import {
 } from "../../../lib/aozora-author-search.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
 import { filterAozoraWorksByApprovedScope } from "../../../lib/aozora-rights-scope.ts";
+import { filterPrivateDemoCatalog, isPrivateDemoCatalogRequest } from "../../../lib/private-demo-catalog.ts";
 import { classifyAozoraCommercialRights, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
 import {
   getCurrentAozoraRightsPolicyBinding,
@@ -33,6 +34,13 @@ const WORK_SHELF_LIMIT = 24;
 const AUTHOR_WORK_PAGE_SIZE = 30;
 const AUTHOR_LIST_PAGE_SIZE = 50;
 const WORK_LIST_PAGE_SIZE = 40;
+type PrivateShelfIndexes = {
+  key: string;
+  authors: Array<AuthorShelf & { reading: string }>;
+  sortedWorks: Work[];
+  authorSearchIndex: Map<string, Set<string>>;
+};
+let privateShelfIndexesCache: PrivateShelfIndexes | null = null;
 
 function parseExcludedWorkIds(value: string | null): Set<string> | null {
   if (!value) return new Set();
@@ -115,6 +123,23 @@ function authorAliasEntries(): AozoraAuthorSearchAliasEntry[] {
     throw new Error("author_search_alias_registry_invalid");
   }
   return data.entries as AozoraAuthorSearchAliasEntry[];
+}
+
+function compareWorksByReading(left: Work, right: Work): number {
+  const leftReading = left.sortReading || left.titleReading;
+  const rightReading = right.sortReading || right.titleReading;
+  return compareJapaneseReadings(leftReading, rightReading) || left.title.localeCompare(right.title, "ja") || left.id.localeCompare(right.id);
+}
+
+function privateShelfIndexes(works: Work[], key: string): PrivateShelfIndexes {
+  if (privateShelfIndexesCache?.key === key) return privateShelfIndexesCache;
+  privateShelfIndexesCache = {
+    key,
+    authors: buildAuthorEntries(works),
+    sortedWorks: [...works].sort(compareWorksByReading),
+    authorSearchIndex: buildAozoraAuthorSearchIndex(works, authorAliasEntries()),
+  };
+  return privateShelfIndexesCache;
 }
 
 function uniqueWorks(works: Work[]): Work[] {
@@ -215,7 +240,19 @@ export async function GET(request: Request) {
   }
 
   try {
-    const resolved = await loadSellableCatalog();
+    let resolved: { ready: boolean; works: Work[] };
+    let privateIndexes: PrivateShelfIndexes | null = null;
+    if (isPrivateDemoCatalogRequest(request)) {
+      const [catalog, moderationModule] = await Promise.all([
+        resolveAozoraRightsCatalog(),
+        import("../../../lib/private-demo-moderation.ts"),
+      ]);
+      const moderation = await moderationModule.getPrivateDemoScopeState();
+      resolved = { ready: true, works: filterPrivateDemoCatalog(catalog.works, moderation, catalog.sha256) };
+      privateIndexes = privateShelfIndexes(resolved.works, `${catalog.sha256}:${moderation.revision}`);
+    } else {
+      resolved = await loadSellableCatalog();
+    }
     if (!resolved.ready) {
       return Response.json({ error: "現在、利用可能な作品を表示できません。時間をおいて再試行してください。" }, { status: 503 });
     }
@@ -225,7 +262,7 @@ export async function GET(request: Request) {
       const excludedIds = parseExcludedWorkIds(searchParams.get("exclude"));
       if (!excludedIds) return Response.json({ error: "本棚を読み込めませんでした。" }, { status: 400 });
       return Response.json({
-        authors: sampleItems(buildAuthorEntries(catalog), AUTHOR_SHELF_LIMIT).map(publicAuthorEntry),
+        authors: sampleItems(privateIndexes?.authors ?? buildAuthorEntries(catalog), AUTHOR_SHELF_LIMIT).map(publicAuthorEntry),
         works: sampleWorks(catalog, excludedIds).map(toPublicWork),
       });
     }
@@ -233,11 +270,7 @@ export async function GET(request: Request) {
     if (!query && browse === "works") {
       const offset = parseOffset(searchParams.get("offset"));
       if (offset === null) return Response.json({ error: "作品一覧を読み込めませんでした。" }, { status: 400 });
-      const sorted = [...catalog].sort((left, right) => {
-        const leftReading = left.sortReading || left.titleReading;
-        const rightReading = right.sortReading || right.titleReading;
-        return compareJapaneseReadings(leftReading, rightReading) || left.title.localeCompare(right.title, "ja") || left.id.localeCompare(right.id);
-      });
+      const sorted = privateIndexes?.sortedWorks ?? [...catalog].sort(compareWorksByReading);
       const availableLetters = getAvailableGojuonLetters(sorted.map((work) => work.sortReading || work.titleReading));
       const filtered = letter ? sorted.filter((work) => getGojuonIndexLetter(work.sortReading || work.titleReading) === letter) : sorted;
       const works = filtered.slice(offset, offset + WORK_LIST_PAGE_SIZE);
@@ -248,7 +281,7 @@ export async function GET(request: Request) {
     if (!query && browse === "authors") {
       const offset = parseOffset(searchParams.get("offset"));
       if (offset === null) return Response.json({ error: "作家一覧を読み込めませんでした。" }, { status: 400 });
-      const authors = buildAuthorEntries(catalog);
+      const authors = privateIndexes?.authors ?? buildAuthorEntries(catalog);
       const availableLetters = getAvailableGojuonLetters(authors.map((author) => author.reading));
       const filtered = letter ? authors.filter((author) => getGojuonIndexLetter(author.reading) === letter) : authors;
       const page = filtered.slice(offset, offset + AUTHOR_LIST_PAGE_SIZE);
@@ -278,7 +311,7 @@ export async function GET(request: Request) {
         if (exactMatches.size > 1) return Response.json({ error: "作家を特定できませんでした。人物候補から選び直してください。" }, { status: 409 });
         personId = [...exactMatches][0] ?? null;
       }
-      const authorEntry = buildAuthorEntries(catalog).find((entry) => entry.personId === personId);
+      const authorEntry = (privateIndexes?.authors ?? buildAuthorEntries(catalog)).find((entry) => entry.personId === personId);
       if (!personId || !authorEntry) {
         return Response.json({ error: "作家の作品を読み込めませんでした。" }, { status: 404 });
       }
@@ -309,7 +342,7 @@ export async function GET(request: Request) {
      */
 
     const normalizedQuery = normalizeAuthorSearchTerm(query);
-    const authorSearchIndex = buildAozoraAuthorSearchIndex(catalog, authorAliasEntries());
+    const authorSearchIndex = privateIndexes?.authorSearchIndex ?? buildAozoraAuthorSearchIndex(catalog, authorAliasEntries());
     const matchingAuthorIds = findAozoraAuthorIdsForQuery(authorSearchIndex, query);
 
     const results = catalog

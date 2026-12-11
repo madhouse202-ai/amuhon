@@ -72,6 +72,7 @@ async function readTrustedCheckoutHosts(supabase: NonNullable<ReturnType<typeof 
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (process.env.AMUHON_PRIVATE_DEMO === "1") return fail("非公開の本棚確認中です。決済はまだ利用できません。", 503);
   if (!isLegacyBuyerAssetFlowEnabled()) return fail("印刷データのサーバー生成を準備中のため、現在は注文を開始できません。", 503);
   if (!validOrderPostOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
   const { id: orderId } = await context.params;
