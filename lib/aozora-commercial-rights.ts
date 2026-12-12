@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { validateAozoraCatalogUrl, type AozoraRightsCatalogWork } from "./aozora-edition.ts";
+import { type AozoraRightsCatalogWork } from "./aozora-edition.ts";
 import { type AozoraCommercialRightsClass, type AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import { calculateAozoraRightsWorkFactsSha256, getCurrentAozoraRightsPolicyBinding } from "./aozora-rights-policy.ts";
 import { getAozoraClassificationRuntime } from "./aozora-classification-runtime.ts";
@@ -9,14 +9,36 @@ export { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-
 export type { AozoraCommercialRightsClass, AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 export { AOZORA_COMMERCIAL_RIGHTS_CLASSIFIER_VERSION } from "./aozora-classification-runtime.ts";
 
-const AUTHOR_ROLES = new Set(["著者", "作者", "原著者"]);
-
 export function classifyAozoraCommercialRights(work: AozoraRightsCatalogWork): {
   classification: AozoraCommercialRightsClass;
   reasons: string[];
 } {
   const allFlags = [...work.workCopyrightFlags, ...work.catalogPersonCopyrightFlags,
     ...work.contributors.flatMap((person) => person.copyrightFlags)];
+  const hasAuthorRole = work.contributors.some((person) => ["著者", "作者", "原著者"].includes(person.role));
+  const identityIncomplete = !work.id || !/^\d{1,12}$/.test(work.id) || !work.title || work.catalogRowCount < 1 ||
+    work.catalogIssues.length > 0 || work.incompleteContributorRows > 0 ||
+    work.contributors.length === 0 || !hasAuthorRole || work.contributors.some((person) =>
+      !person.name.trim() || !person.role.trim() || person.personIds.length === 0);
+  const hasUnknownOrContradictoryFlag = allFlags.some((flag) => flag !== "あり" && flag !== "なし") ||
+    work.workCopyrightFlags.length !== 1 || work.catalogPersonCopyrightFlags.length === 0 ||
+    work.contributors.some((person) => person.copyrightFlags.length !== 1) ||
+    work.missingWorkCopyrightFlagRows > 0 || work.missingPersonCopyrightFlagRows > 0 ||
+    work.contributors.some((person) => person.missingCopyrightFlagRows > 0) || identityIncomplete;
+  if (hasUnknownOrContradictoryFlag) {
+    const reasons: string[] = [];
+    if (work.workCopyrightFlags.length !== 1 || work.workCopyrightFlags[0] !== "なし" || work.missingWorkCopyrightFlagRows !== 0) {
+      reasons.push("work_copyright_flag_unknown_missing_or_conflicting");
+    }
+    if (work.catalogPersonCopyrightFlags.length === 0 ||
+        work.missingPersonCopyrightFlagRows !== 0 || work.contributors.some((person) =>
+          person.copyrightFlags.length !== 1 || person.copyrightFlags[0] !== "なし" || person.missingCopyrightFlagRows !== 0)) {
+      reasons.push("person_copyright_flag_unknown_missing_or_conflicting");
+    }
+    if (identityIncomplete) reasons.push("catalog_identity_or_rights_holder_information_incomplete");
+    return { classification: "B", reasons: [...new Set(reasons)] };
+  }
+
   if (allFlags.includes("あり")) {
     return {
       classification: "C",
@@ -38,24 +60,13 @@ export function classifyAozoraCommercialRights(work: AozoraRightsCatalogWork): {
     reasons.push("person_copyright_flag_unknown_missing_or_conflicting");
   }
   if (!work.id || !/^\d{1,12}$/.test(work.id) || !work.title || work.catalogRowCount < 1 ||
-      work.catalogIssues.length > 0 || work.incompleteContributorRows > 0) {
-    reasons.push("catalog_identity_incomplete_or_conflicting");
-  }
-  if (work.contributors.length !== 1 || work.contributors[0]?.personIds.length !== 1 ||
-      !AUTHOR_ROLES.has(work.contributors[0]?.role ?? "") || work.contributors[0]?.name !== work.author) {
-    reasons.push("initial_single_author_scope_not_met");
-  }
-  if (work.sourceMetadataConflicts.length > 0) reasons.push("source_metadata_conflict");
-  if (!validateAozoraCatalogUrl(work.cardUrl, work.id, "card") ||
-      !validateAozoraCatalogUrl(work.textUrl, work.id, "text") ||
-      !validateAozoraCatalogUrl(work.xhtmlUrl, work.id, "xhtml", {
-        cardUrl: work.cardUrl,
-        personIds: work.contributors.flatMap((person) => person.personIds),
-      })) {
-    reasons.push("official_source_url_invalid");
+      work.catalogIssues.length > 0 || work.incompleteContributorRows > 0 ||
+      work.contributors.length === 0 || work.contributors.some((person) =>
+        !person.name.trim() || !person.role.trim() || person.personIds.length === 0)) {
+    reasons.push("catalog_identity_or_rights_holder_information_incomplete");
   }
   return reasons.length === 0
-    ? { classification: "A", reasons: ["official_flags_none_single_author_scope"] }
+    ? { classification: "A", reasons: ["all_official_work_and_person_flags_none"] }
     : { classification: "B", reasons: [...new Set(reasons)] };
 }
 

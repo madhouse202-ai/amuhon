@@ -28,6 +28,14 @@
 # Private handoff patches stay local; source changes are committed separately.
 /private-owner-order-flow-handoff-*.patch
 
+# Rights-ledger source snapshots, generated workbooks, and verification artifacts stay local.
+/.local-assets/rights-ledger-20261211/
+/.local-assets/rights-ledger-v2-20261212/
+/.local-assets/rights-ledger-v3-20261212/
+/outputs/rights-ledger-20261211-7f6c9a2e/
+/outputs/rights-ledger-v2-20261212/
+/outputs/rights-ledger-v3-20261212/
+
 # production
 /build
 

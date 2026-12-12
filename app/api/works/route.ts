@@ -11,12 +11,7 @@ import {
 import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
 import { filterAozoraWorksByApprovedScope } from "../../../lib/aozora-rights-scope.ts";
 import { filterPrivateDemoCatalog, isPrivateDemoCatalogRequest } from "../../../lib/private-demo-catalog.ts";
-import { classifyAozoraCommercialRights, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
-import {
-  getCurrentAozoraRightsPolicyBinding,
-  isCurrentAozoraRightsPolicyReady,
-  parseAozoraSellableWorkFacts,
-} from "../../../lib/aozora-rights-policy.ts";
+import { parseAozoraSellableWorkFacts } from "../../../lib/aozora-rights-policy.ts";
 
 type Work = AozoraRightsCatalogWork;
 type WorkContributor = Pick<AozoraCatalogContributor, "name" | "role" | "reading" | "personIds">;
@@ -179,41 +174,14 @@ function toPublicWork(work: Work): PublicWork {
 }
 
 async function loadSellableCatalog(): Promise<{ ready: boolean; works: Work[] }> {
-  if (!isCurrentAozoraRightsPolicyReady()) return { ready: false, works: [] };
   const config = getSupabaseServerConfig();
   if (!config) return { ready: false, works: [] };
-  const binding = getCurrentAozoraRightsPolicyBinding();
-  const approval = await callOrderRpc(config, "get_amuhon_aozora_sellable_work_facts_v1", {
-    p_policy_id: binding.policyId,
-    p_policy_version: binding.policyVersion,
-    p_policy_sha256: binding.policySha256,
-  });
-  if (!approval.ok || !approval.data || approval.data.ready !== true) throw new Error("rights_scope_unavailable");
-  const scope = parseAozoraSellableWorkFacts(approval.data.works);
-  if (!scope) throw new Error("rights_scope_response_invalid");
+  const approval = await callOrderRpc(config, "get_amuhon_public_aozora_rights_work_ids_v1", {});
+  if (!approval.ok) throw new Error("rights_ledger_unavailable");
+  const scope = parseAozoraSellableWorkFacts(approval.data);
+  if (!scope) throw new Error("rights_ledger_response_invalid");
   const catalog = await resolveAozoraRightsCatalog();
-  const cohortCandidates = catalog.works.filter((work) => classifyAozoraCommercialRights(work).classification === "A").map((work) => ({
-    id: work.id,
-    title: work.title,
-    author: work.author,
-    cardUrl: work.cardUrl,
-    textUrl: work.textUrl,
-    xhtmlUrl: work.xhtmlUrl,
-    contributors: work.contributors.map(({ name, role }) => ({ name, role })),
-    sourceMetadata: work.sourceMetadata,
-    catalogRights: createAozoraCommercialRightsSnapshot(work, { fetchedAt: catalog.fetchedAt, sha256: catalog.sha256 }),
-  }));
-  const cohortResult = await callOrderRpc(config, "get_amuhon_aozora_author_cohort_sellable_work_facts_v1", {
-    p_works: cohortCandidates,
-  });
-  const cohortFacts = cohortResult.data?.works;
-  if (!cohortResult.ok || cohortResult.data?.ready !== true || !Array.isArray(cohortFacts)) throw new Error("author_cohort_rights_unavailable");
-  const cohortScope = parseAozoraSellableWorkFacts(cohortFacts);
-  if (!cohortScope) throw new Error("author_cohort_rights_response_invalid");
-  const combined = new Map<string, { workId: string; factsSha256: string }>();
-  for (const entry of scope) combined.set(entry.workId, entry);
-  for (const entry of cohortScope) combined.set(entry.workId, entry);
-  return { ready: true, works: filterAozoraWorksByApprovedScope(catalog.works, [...combined.values()]) };
+  return { ready: true, works: filterAozoraWorksByApprovedScope(catalog.works, scope) };
 }
 
 export async function GET(request: Request) {

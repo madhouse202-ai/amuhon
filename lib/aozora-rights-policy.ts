@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import policyDefinition from "../data/aozora-rights-policy-v1.json" with { type: "json" };
+import policyDefinition from "../data/aozora-rights-policy-v2.json" with { type: "json" };
 import type { AozoraRightsCatalogWork } from "./aozora-edition.ts";
 
 export type AozoraRightsPolicyDefinition = typeof policyDefinition;
@@ -46,9 +46,10 @@ function timestamp(value: unknown): boolean {
     Number.isFinite(Date.parse(value));
 }
 
-/** The static definition must itself carry real operator and legal review records before use. */
-export function isCurrentAozoraRightsPolicyReady(): boolean {
-  const policy = CURRENT_AOZORA_RIGHTS_POLICY as unknown as RuntimePolicyStatus;
+/** A policy definition can become ready only when both real records are present. */
+export function isAozoraRightsPolicyReady(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const policy = value as RuntimePolicyStatus;
   const nonEmptyList = (value: unknown) => Array.isArray(value) && value.length > 0 && value.length <= 100 &&
     value.every((item) => typeof item === "string" && item.trim().length > 0 && item.length <= 2000);
   const references = policy.references;
@@ -69,6 +70,11 @@ export function isCurrentAozoraRightsPolicyReady(): boolean {
     named(policy.legalReviewedBy) && timestamp(policy.legalReviewedAt) &&
     typeof policy.legalReviewEvidence === "string" && policy.legalReviewEvidence.trim().length > 0 &&
     policy.legalReviewEvidence.trim().length <= 1000;
+}
+
+/** The checked-in definition remains draft until explicitly confirmed in staging. */
+export function isCurrentAozoraRightsPolicyReady(): boolean {
+  return isAozoraRightsPolicyReady(CURRENT_AOZORA_RIGHTS_POLICY);
 }
 
 /**

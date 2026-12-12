@@ -8,6 +8,7 @@ import {
   CURRENT_AOZORA_RIGHTS_POLICY,
   calculateAozoraRightsPolicySha256,
   calculateAozoraRightsWorkFactsSha256,
+  isAozoraRightsPolicyReady,
   isCurrentAozoraRightsPolicyReady,
   parseAozoraSellableWorkFacts,
 } from "../lib/aozora-rights-policy.ts";
@@ -54,6 +55,24 @@ test("policy readiness requires complete common criteria and timestamped operato
   }
 });
 
+test("a draft policy becomes ready only with both actual review records", () => {
+  const draft = structuredClone(CURRENT_AOZORA_RIGHTS_POLICY);
+  const reviewed = {
+    ...draft,
+    status: "active",
+    legalReviewStatus: "confirmed",
+    approvedBy: "synthetic-admin-id",
+    approvedAt: "2026-11-20T12:00:00+09:00",
+    legalReviewedBy: "synthetic-reviewer",
+    legalReviewedAt: "2026-11-20T11:00:00+09:00",
+    legalReviewEvidence: "synthetic evidence reference",
+  };
+  assert.equal(isAozoraRightsPolicyReady(reviewed), true);
+  assert.equal(isAozoraRightsPolicyReady(draft), false);
+  assert.equal(isAozoraRightsPolicyReady({ ...reviewed, legalReviewEvidence: " " }), false);
+  assert.equal(isAozoraRightsPolicyReady({ ...reviewed, version: "2.0" }), false);
+});
+
 test("sellable scope parser rejects malformed, duplicate, and unbounded entries", () => {
   assert.deepEqual(parseAozoraSellableWorkFacts([{ workId: "799", factsSha256: "a".repeat(64) }]), [
     { workId: "799", factsSha256: "a".repeat(64) },
@@ -78,35 +97,119 @@ test("catalog display requires official A plus an exact scoped work-facts digest
   assert.deepEqual(filterAozoraWorksByApprovedScope([changed], scope), []);
 });
 
-test("the additive migration seeds exactly the current draft and gates every official decision on active scope", async () => {
-  const migration = await readFile(new URL("supabase/migrations/20261128000100_aozora_common_rights_policy_scope.sql", ROOT), "utf8");
+test("the full-work migration stores the revised common policy as draft and separates approval from publication", async () => {
+  const migration = await readFile(new URL("supabase/migrations/20261212000100_aozora_full_rights_ledger.sql", ROOT), "utf8");
   const match = migration.match(/\$policy\$([\s\S]*?)\$policy\$::jsonb/);
   assert.ok(match, "seeded policy JSON must be inspectable");
   const seededPolicy = JSON.parse(match[1]);
   assert.deepEqual(seededPolicy, CURRENT_AOZORA_RIGHTS_POLICY);
   assert.match(migration, new RegExp(calculateAozoraRightsPolicySha256()));
   assert.match(migration, /'draft', 'unconfirmed'/);
-  assert.match(migration, /selected_scope_status <> 'active'/);
-  assert.match(migration, /batch\.scope_status = 'active'/);
-  assert.match(migration, /unique \(batch_package_sha256\)/i);
-  assert.match(migration, /grant execute on function public\.get_amuhon_aozora_sellable_work_facts_v1\(text, text, text\) to service_role/i);
-  assert.match(migration, /revoke all on function public\.get_amuhon_aozora_sellable_work_facts_v1\(text, text, text\) from public, anon, authenticated, service_role/i);
-  for (const table of ["amuhon_aozora_rights_policy_registry", "amuhon_aozora_rights_scope_batches", "amuhon_aozora_rights_scope_members"]) {
-    assert.match(migration, new RegExp(`alter table public\\.${table} enable row level security`, "i"));
-    assert.match(migration, new RegExp(`revoke all on public\\.${table} from public, anon, authenticated, service_role`, "i"));
+  assert.match(migration, /policy_version = '2\.0\.0'/);
+  assert.match(migration, /state text not null check \(state in \('loading', 'ready', 'current', 'superseded'\)\)/);
+  assert.match(migration, /automatic_classification text not null check \(automatic_classification in \('A', 'B', 'C'\)\)/);
+  assert.match(migration, /'canUse', active_policy and approval_status = '承認済み' and publication_status = '公開中'/);
+  assert.match(migration, /effective_technical = '製本可能' and effective_edition_sha is not null/);
+  assert.match(migration, /_amuhon_work_rights_manual_stop_active_v1\(target.work_id\)/);
+  assert.match(migration, /RIGHTS_COMMON_POLICY_NOT_ACTIVE/);
+  assert.match(migration, /RIGHTS_A_REQUIRES_PERMISSION_EVIDENCE/);
+  assert.match(migration, /grant execute on function public\.get_amuhon_public_aozora_rights_work_ids_v1\(\) to service_role/i);
+  for (const table of [
+    "amuhon_aozora_rights_catalog_imports", "amuhon_aozora_rights_catalog_works",
+    "amuhon_aozora_rights_catalog_parties", "amuhon_aozora_rights_manual_decision_events",
+    "amuhon_aozora_rights_approval_events", "amuhon_aozora_rights_publication_events",
+  ]) {
+    assert.match(migration, new RegExp("alter table public\\." + table + " enable row level security", "i"));
   }
-  assert.match(migration, /create or replace function public\._amuhon_aozora_work_in_approved_scope_v1[\s\S]*?stable\s+security definer\s+set search_path = pg_catalog, pg_temp/i);
+  assert.match(migration, /create or replace function public\._amuhon_aozora_rights_state_v1/i);
+  assert.match(migration, /create or replace function public\._amuhon_book_works_rights_approved_v1/i);
+  assert.match(migration, /amuhon_aozora_rights_manual_decision_events/i);
   assert.match(migration, /grant execute on function public\.check_amuhon_works_commercial_rights_v1\(jsonb\) to service_role/i);
-  assert.match(migration, /latest_membership as \([\s\S]*?distinct on \(member\.work_id\)[\s\S]*?order by member\.work_id, batch\.scope_id desc/i);
+  assert.match(migration, /create or replace function public\.get_amuhon_public_aozora_rights_work_ids_v1\(\)/i);
+  assert.match(migration, /set search_path = pg_catalog, pg_temp/i);
+  assert.doesNotMatch(migration, /set search_path = pg_catalog, public, pg_temp/i);
+  assert.match(migration, /revoke all on public\.amuhon_aozora_rights_catalog_imports,[\s\S]*?public\.amuhon_aozora_rights_catalog_works[\s\S]*?from public, anon, authenticated, service_role/i);
   assert.match(migration, /notify pgrst, 'reload schema'/);
 });
 
-test("work catalog API merges explicit scope with server-evaluated cohort eligibility without serializing rights facts", async () => {
+test("policy activation migration records only verified common review and keeps per-work states separate", async () => {
+  const migration = await readFile(new URL("supabase/migrations/20261212000200_aozora_rights_policy_activation.sql", ROOT), "utf8");
+  assert.match(migration, /create table if not exists public\.amuhon_aozora_rights_policy_events/i);
+  assert.match(migration, /enable row level security/i);
+  assert.match(migration, /append_only[\s\S]*?before update or delete/i);
+  assert.match(migration, /create or replace function public\.activate_amuhon_aozora_rights_policy_v1/i);
+  assert.match(migration, /p_policy_definition ->> 'approvedBy' is distinct from p_actor/i);
+  assert.match(migration, /legalReviewStatus' is distinct from 'confirmed'/i);
+  assert.match(migration, /legal_review_evidence/);
+  assert.match(migration, /grant execute on function public\.activate_amuhon_aozora_rights_policy_v1\(text, text, jsonb, text\) to service_role/i);
+  assert.match(migration, /create or replace function public\.get_admin_amuhon_aozora_rights_policy_v1/i);
+  assert.match(migration, /grant execute on function public\.get_admin_amuhon_aozora_rights_policy_v1\(\) to service_role/i);
+  assert.match(migration, /active_policy and effective_class = 'A' and not \(found and[\s\S]*?action in \('suspend', 'revoke'\)/i);
+  assert.match(migration, /RIGHTS_POLICY_VERSION_BUMP_REQUIRED/);
+  assert.match(migration, /RIGHTS_POLICY_VERSION_MUST_INCREASE/);
+  assert.match(migration, /notify pgrst, 'reload schema'/);
+});
+
+test("policy lifecycle exposes a count preflight, append-only activation history, and reversible suspension", async () => {
+  const migration = await readFile(new URL("supabase/migrations/20261212000300_aozora_rights_policy_lifecycle_and_counts.sql", ROOT), "utf8");
+  assert.match(migration, /'automaticClassCounts'[\s\S]*?count\(\*\) filter \(where automatic_classification = 'A'\)[\s\S]*?automatic_classification = 'B'[\s\S]*?automatic_classification = 'C'/i);
+  assert.match(migration, /'aApprovalTargetCount', count\(\*\) filter \(where auto_approval_eligible\)/i);
+  assert.match(migration, /p_expected_work_count integer/i);
+  assert.match(migration, /if target_count <> p_expected_work_count then raise exception 'RIGHTS_POLICY_PREVIEW_COUNT_CHANGED'/i);
+  assert.match(migration, /action in \('activated', 'deactivated'\)/i);
+  assert.match(migration, /amuhon_aozora_rights_policy_events_reason_check/i);
+  assert.match(migration, /function public\.deactivate_amuhon_aozora_rights_policy_v1/i);
+  assert.match(migration, /function public\.reactivate_amuhon_aozora_rights_policy_v1/i);
+  assert.match(migration, /function public\._suspend_prior_amuhon_aozora_policy_v1/i);
+  assert.match(migration, /policy_status = 'suspended'[\s\S]*?jsonb_set\(policy_definition, '\{status\}', '"suspended"'::jsonb/i);
+  assert.match(migration, /RIGHTS_POLICY_ANOTHER_VERSION_ACTIVE/i);
+  assert.match(migration, /perform public\._suspend_prior_amuhon_aozora_policy_v1\([\s\S]*?p_policy_version, p_actor/i);
+  assert.match(migration, /order by \(registry\.policy_status = 'active' and registry\.legal_review_status = 'confirmed'\) desc/i);
+  assert.match(migration, /where event\.policy_id = registry\.policy_id/i);
+  assert.match(migration, /'policyVersions'/i);
+  assert.match(migration, /'activePolicyVersion', active_policy\.policy_version/i);
+  assert.match(migration, /latest_policy_action = 'activated'/i);
+  assert.match(migration, /effective_technical = '製本可能'/i);
+  assert.match(migration, /publication_status = '公開中'/i);
+  assert.match(migration, /grant execute on function public\.get_admin_amuhon_aozora_rights_summary_v1\(\) to service_role/i);
+  assert.match(migration, /grant execute on function public\.deactivate_amuhon_aozora_rights_policy_v1\(text, text, text\) to service_role/i);
+  assert.match(migration, /grant execute on function public\.reactivate_amuhon_aozora_rights_policy_v1\(text, text\) to service_role/i);
+});
+
+test("admin policy API requires authenticated admin origin and does not accept a client-supplied policy definition", async () => {
+  const route = await readFile(new URL("app/api/admin/rights-ledger/policy/route.ts", ROOT), "utf8");
+  assert.match(route, /requireAdmin\(\)/);
+  assert.match(route, /validAdminMutationOrigin\(request\)/);
+  assert.match(route, /confirmActualReview !== true/);
+  assert.match(route, /CURRENT_AOZORA_RIGHTS_POLICY\.status !== "draft"/);
+  assert.match(route, /p_policy_definition: policyDefinition/);
+  assert.match(route, /p_actor: auth\.userId/);
+  assert.match(route, /confirmTargetCount !== true/);
+  assert.match(route, /input\.action === "deactivate"/);
+  assert.match(route, /input\.action === "reactivate"/);
+  assert.match(route, /activePolicyVersion: policy\.activePolicyVersion/);
+  assert.match(route, /get_admin_amuhon_aozora_rights_summary_v1/);
+  assert.doesNotMatch(route, /input\.policyDefinition/);
+});
+
+test("rights-ledger admin page renders the summary preflight and full policy history without activating it", async () => {
+  const page = await readFile(new URL("app/admin/rights-ledger/page.tsx", ROOT), "utf8");
+  const client = await readFile(new URL("app/admin/rights-ledger/rights-ledger-client.tsx", ROOT), "utf8");
+  assert.match(page, /get_admin_amuhon_aozora_rights_summary_v1/);
+  assert.match(page, /effectiveActive === true/);
+  assert.match(client, /自動判定 A \/ B \/ C/);
+  assert.match(client, /有効化時のA承認対象/);
+  assert.match(client, /基準版の履歴/);
+  assert.match(client, /有効化・無効化履歴/);
+  assert.match(client, /policyVersion: policy\.activePolicyVersion/);
+  assert.match(client, /共通基準を正式に有効化/);
+});
+
+test("work catalog API reads only current rights-ledger publication facts", async () => {
   const route = await readFile(new URL("app/api/works/route.ts", ROOT), "utf8");
-  assert.match(route, /if \(!isCurrentAozoraRightsPolicyReady\(\)\) return \{ ready: false, works: \[\] \}/);
-  assert.match(route, /get_amuhon_aozora_sellable_work_facts_v1/);
-  assert.match(route, /get_amuhon_aozora_author_cohort_sellable_work_facts_v1/);
-  assert.match(route, /filterAozoraWorksByApprovedScope\(catalog\.works, \[\.\.\.combined\.values\(\)\]\)/);
+  assert.match(route, /get_amuhon_public_aozora_rights_work_ids_v1/);
+  assert.match(route, /filterAozoraWorksByApprovedScope\(catalog\.works, scope\)/);
+  assert.doesNotMatch(route, /get_amuhon_aozora_author_cohort_sellable_work_facts_v1/);
   assert.match(route, /contributors: work\.contributors\.map\(\(\{ name, role, reading \}\)/);
   assert.doesNotMatch(route, /workCopyrightFlags:\s*work\./);
 });

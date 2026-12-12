@@ -30,29 +30,45 @@ function fixture(overrides = {}) {
   };
 }
 
-test("official no-rights flags and one identified author produce operational A", () => {
+test("official no-rights flags produce an A candidate regardless of relationship type", () => {
   const result = classifyAozoraCommercialRights(fixture());
   assert.equal(result.classification, "A");
-  assert.deepEqual(result.reasons, ["official_flags_none_single_author_scope"]);
+  assert.deepEqual(result.reasons, ["all_official_work_and_person_flags_none"]);
   const snapshot = createAozoraCommercialRightsSnapshot(fixture(), catalogAudit);
   assert.equal(parseAozoraCommercialRightsSnapshot(snapshot)?.classification, "A");
 });
 
-test("any work or person copyright-present flag classifies C", () => {
-  assert.equal(classifyAozoraCommercialRights(fixture({ workCopyrightFlags: ["なし", "あり"] })).classification, "C");
+test("complete rights-present flags classify C while conflicts remain B", () => {
+  assert.equal(classifyAozoraCommercialRights(fixture({ workCopyrightFlags: ["あり"] })).classification, "C");
+  assert.equal(classifyAozoraCommercialRights(fixture({ workCopyrightFlags: ["なし", "あり"] })).classification, "B");
   const protectedPerson = fixture({
     catalogPersonCopyrightFlags: ["あり"],
     contributors: [{ ...fixture().contributors[0], copyrightFlags: ["あり"] }],
   });
   assert.equal(classifyAozoraCommercialRights(protectedPerson).classification, "C");
+  assert.equal(classifyAozoraCommercialRights(fixture({
+    catalogPersonCopyrightFlags: ["なし", "あり"],
+    contributors: [
+      fixture().contributors[0],
+      { name: "翻訳者", role: "翻訳者", reading: "", personIds: ["000002"], copyrightFlags: ["あり"], missingCopyrightFlagRows: 0 },
+    ],
+  })).classification, "C");
+  assert.equal(classifyAozoraCommercialRights({ ...protectedPerson, missingPersonCopyrightFlagRows: 1 }).classification, "B");
 });
 
-test("missing or conflicting flags and non-single-author roles remain B", () => {
+test("missing or conflicting rights-holder information is B, while translation/coauthorship is not", () => {
   assert.equal(classifyAozoraCommercialRights(fixture({ workCopyrightFlags: ["なし", "不明"] })).classification, "B");
   assert.equal(classifyAozoraCommercialRights(fixture({ missingPersonCopyrightFlagRows: 1 })).classification, "B");
   assert.equal(classifyAozoraCommercialRights(fixture({
     contributors: [{ ...fixture().contributors[0], role: "翻訳者" }],
   })).classification, "B");
+  assert.equal(classifyAozoraCommercialRights(fixture({
+    contributors: [
+      fixture().contributors[0],
+      { name: "翻訳者", role: "翻訳者", reading: "", personIds: ["000002"], copyrightFlags: ["なし"], missingCopyrightFlagRows: 0 },
+    ],
+    catalogPersonCopyrightFlags: ["なし"],
+  })).classification, "A");
   assert.equal(classifyAozoraCommercialRights(fixture({ catalogIssues: ["work_identity_conflict"] })).classification, "B");
 });
 
@@ -87,10 +103,10 @@ test("official direct-ID XHTML URLs require matching catalog card and contributo
   assert.equal(classifyAozoraCommercialRights(directWork).classification, "A");
   assert.equal(classifyAozoraCommercialRights({ ...directWork,
     contributors: [{ ...directWork.contributors[0], personIds: ["000312"] }],
-  }).classification, "B");
+  }).classification, "A");
 });
 
-test("an allowed direct-ID XHTML URL does not hide a missing text distribution URL", () => {
+test("a missing text URL is a technical issue and does not change rights classification", () => {
   const cardUrl = "https://www.aozora.gr.jp/cards/000148/card790.html";
   const directUrl = "https://www.aozora.gr.jp/cards/000148/files/790.html";
   const directWork = fixture({
@@ -103,8 +119,8 @@ test("an allowed direct-ID XHTML URL does not hide a missing text distribution U
   });
   assert.equal(validateAozoraCatalogUrl(directUrl, directWork.id, "xhtml", { cardUrl, personIds: ["000148"] }), directUrl);
   const result = classifyAozoraCommercialRights(directWork);
-  assert.equal(result.classification, "B");
-  assert.deepEqual(result.reasons, ["official_source_url_invalid"]);
+  assert.equal(result.classification, "A");
+  assert.deepEqual(result.reasons, ["all_official_work_and_person_flags_none"]);
 });
 
 test("catalog-wide digest refresh does not change per-work rights facts", () => {

@@ -291,6 +291,11 @@ function buildCatalog(csvText: string): Map<string, AozoraRightsCatalogWork> {
   return works;
 }
 
+/** Parse a previously acquired official CSV with the same grouping rules as the live resolver. */
+export function buildAozoraRightsCatalogFromCsv(csvText: string): AozoraRightsCatalogWork[] {
+  return [...buildCatalog(csvText).values()];
+}
+
 async function loadCatalog(fetcher: typeof fetch, forceRefresh = false): Promise<LoadedCatalog> {
   if (!forceRefresh && catalogCache && catalogCache.expiresAt > Date.now()) return catalogCache.promise;
   {

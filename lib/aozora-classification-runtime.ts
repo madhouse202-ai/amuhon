@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
  * Existing assessment snapshots without an exact runtime match are stale and
  * must be regenerated before they can be considered by future cohort flows.
  */
-export const AOZORA_COMMERCIAL_RIGHTS_CLASSIFIER_VERSION = "1.0.0";
+export const AOZORA_COMMERCIAL_RIGHTS_CLASSIFIER_VERSION = "2.0.0";
 export const AOZORA_RIGHTS_REVIEW_CLASSIFIER_VERSION = "1.0.0";
 export const AOZORA_URL_VALIDATION_VERSION = "2.0.0";
 
@@ -15,9 +15,9 @@ const RULE_MANIFEST = {
     protectedFlag: "any-work-or-person-flag-あり-is-C",
     candidate: "exactly-one-work-flag-none-and-all-person-flags-none-with-no-missing-or-conflicting-rows",
     identity: "complete-work-id-title-contributors-and-book-metadata",
-    initialAuthorScope: "one-catalog-contributor-one-person-id-author-role-name-matches",
+    contributorScope: "coauthor-translation-or-other-role-alone-does-not-change-rights-class",
     unknown: "B",
-    sourceUrls: "card-text-and-xhtml-must-pass-current-url-validator",
+    technicalIssues: "source-url-validation-is-recorded-as-technical-status-not-rights-class",
   },
   reviewScreening: {
     protectedFlag: "any-work-or-contributor-flag-あり-is-C",
