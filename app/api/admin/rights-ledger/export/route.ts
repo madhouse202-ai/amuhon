@@ -72,7 +72,9 @@ export async function GET() {
       p_coauthored: null, p_limit: PAGE_SIZE, p_offset: 0,
     });
     const total = Number(first.data?.total);
-    if (!first.ok || !Array.isArray(first.data?.items) || !Number.isSafeInteger(total) || total < 1 || total > MAX_WORKS) {
+    const snapshotImportId = first.data?.importId;
+    if (!first.ok || !Array.isArray(first.data?.items) || typeof snapshotImportId !== "string" || !snapshotImportId ||
+        !Number.isSafeInteger(total) || total < 1 || total > MAX_WORKS) {
       return Response.json({ error: "最新台帳の範囲を確認できません。" }, { status: 502, headers: { "Cache-Control": "no-store" } });
     }
     const items: LedgerItem[] = [...first.data.items as LedgerItem[]];
@@ -82,12 +84,15 @@ export async function GET() {
         p_query: "", p_classification: null, p_initial30: null, p_translation: null,
         p_coauthored: null, p_limit: PAGE_SIZE, p_offset: offset,
       })));
-      if (pageResults.some((result) => !result.ok || !Array.isArray(result.data?.items))) {
+      if (pageResults.some((result) => !result.ok || result.data?.importId !== snapshotImportId || !Array.isArray(result.data?.items))) {
         return Response.json({ error: "最新台帳を最後まで取得できませんでした。" }, { status: 502, headers: { "Cache-Control": "no-store" } });
       }
       for (const result of pageResults) items.push(...result.data!.items as LedgerItem[]);
     }
-    if (items.length !== total) return Response.json({ error: "最新台帳の件数が一致しません。" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    const workIds = new Set(items.map((item) => asString(item.workId)));
+    if (items.length !== total || workIds.size !== total || workIds.has("")) {
+      return Response.json({ error: "最新台帳の件数が一致しません。" }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    }
 
     const count = (predicate: (item: LedgerItem) => boolean) => items.filter(predicate).length;
     const summaryRows: unknown[][] = [

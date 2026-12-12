@@ -205,6 +205,18 @@ test("rights-ledger admin page renders the summary preflight and full policy his
   assert.match(client, /共通基準を正式に有効化/);
 });
 
+test("rights-ledger Excel export pins every page to one catalog import and rejects duplicate work rows", async () => {
+  const route = await readFile(new URL("app/api/admin/rights-ledger/export/route.ts", ROOT), "utf8");
+  assert.match(route, /const snapshotImportId = first\.data\?\.importId/);
+  assert.match(route, /typeof snapshotImportId !== "string"/);
+  assert.match(route, /result\.data\?\.importId !== snapshotImportId/);
+  assert.match(route, /const workIds = new Set\(items\.map\(\(item\) => asString\(item\.workId\)\)\)/);
+  assert.match(route, /workIds\.size !== total \|\| workIds\.has\(""\)/);
+  assert.match(route, /automaticClass === "A"/);
+  assert.match(route, /automaticClass === "B"/);
+  assert.match(route, /automaticClass === "C"/);
+});
+
 test("work catalog API reads only current rights-ledger publication facts", async () => {
   const route = await readFile(new URL("app/api/works/route.ts", ROOT), "utf8");
   assert.match(route, /get_amuhon_public_aozora_rights_work_ids_v1/);
