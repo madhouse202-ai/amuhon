@@ -2,6 +2,11 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildAozoraRightsCatalogFromCsv } from "../lib/aozora-edition.ts";
 import { classifyAozoraCommercialRights } from "../lib/aozora-commercial-rights.ts";
+import {
+  buildRightsLedgerMainRow,
+  buildRightsLedgerTechnicalRow,
+  RIGHTS_LEDGER_WORK_HEADERS,
+} from "./rights-ledger-workbook-rows.mjs";
 
 const root = process.cwd();
 const source = path.join(root, ".local-assets", "rights-ledger-v2-20261212", "xlsx-data");
@@ -106,15 +111,18 @@ for (const row of works) {
   const old = ["A", "B", "C"].includes(row[19]) ? row[19] : initialOldById.get(workId);
   if (old && oldCross[old]) oldCross[old][classified.code] += 1;
   const originalFlag = workFlag || "不明";
-  const mainRow = [
-    workId, title, author, death, otherPartiesDisplay(parties), originalFlag, flagsDisplay(parties),
-    classified.official, classified.code, classified.reason, technical, techReason,
-    "未判定", "運営者による個別判定は未記録です。", "未承認", "未公開", old || "対象外", catalogWork?.cardUrl || "不明", catalogWork?.textUrl || "不明",
-    catalogWork?.xhtmlUrl || "不明", baseInfo || "不明（公式CSVに底本情報なし）",
-    catalogWork?.sourceMetadata.firstPublication || "不明", catalogWork?.sourceMetadata.inputter || "不明",
-    catalogWork?.sourceMetadata.proofreader || "不明", acquired,
-    notes || "公式CSVに基づく判定案です。第三者素材・採用本文版・販売承認は別途確認が必要です。",
-  ];
+  const mainRow = buildRightsLedgerMainRow({
+    workId, title, author, authorDeathDate:death, relatedPeople:otherPartiesDisplay(parties),
+    workCopyrightFlag:originalFlag, personCopyrightFlags:flagsDisplay(parties),
+    officialClassification:classified.official, automaticClass:classified.code, automaticReason:classified.reason,
+    technicalStatus:technical, technicalReason:techReason, oldClassification:old,
+    cardUrl:catalogWork?.cardUrl || "不明", textUrl:catalogWork?.textUrl || "不明",
+    xhtmlUrl:catalogWork?.xhtmlUrl || "不明", baseInformation:baseInfo || "不明（公式CSVに底本情報なし）",
+    firstPublication:catalogWork?.sourceMetadata.firstPublication || "不明",
+    inputter:catalogWork?.sourceMetadata.inputter || "不明",
+    proofreader:catalogWork?.sourceMetadata.proofreader || "不明", acquiredDate:acquired,
+    notes:notes || "公式CSVに基づく判定案です。第三者素材・採用本文版・販売承認は別途確認が必要です。",
+  });
   const model = { workId, mainRow, parties, classCode: classified.code, official: classified.official, technical, old, isTranslation, isCoauthored };
   workModels.push(model);
   workById.set(workId, model);
@@ -145,7 +153,7 @@ const unavailableRows = workModels.filter((work) => work.classCode === "C").map(
   const row = work.mainRow; return [row[0],row[1],row[2],row[5],row[6],row[8],row[9],row[17],row[20],row[25]];
 });
 const technicalRows = workModels.filter((work) => work.technical === "要対応").map((work) => {
-  const row = work.mainRow; return [row[0],row[1],row[2],row[12],row[13],row[17],row[18],row[19],row[8],row[25]];
+  return buildRightsLedgerTechnicalRow(work.mainRow);
 });
 const initialRows = initial.map((old) => {
   const work = workById.get(old[0]);
@@ -230,7 +238,7 @@ const newTechnical = technicalRows;
 const sheetSpecs = [
   { name:"全体集計", title:dashboard[1][0], subtitle:dashboard[2][0], headers:[], dataFile:"dashboard.jsonl", dataStartRow:1, dataStartColumn:2, rowCount:dashboard.length, widths:[54,52,94,30,26], headerRows:[5,16,21,26,31,36,41,46,51], freezeRows:5, freezeCols:0, mergeTitleTo:"F" },
   { name:"全作家一覧", title:"青空文庫の全作家", subtitle:"著者・作者・原著者の一意な人物ID単位。", headers:["人物ID","作家名","生年月日","没年月日","作品数","関係者作品数","人物著作権フラグ","関係役割","A件数","B件数","C件数","備考"], dataFile:"authors.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newAuthors.length, widths:[16,30,18,18,18,20,26,40,14,14,14,72], headerRow:5, filterRow:5, freezeRows:5, freezeCols:2 },
-  { name:"全作品権利台帳", title:"全作品権利台帳", subtitle:"自動分類・運営者判定・承認・公開・技術状態を独立表示。", headers:["作品ID","作品名","著者名","著者の没年月日","翻訳者・関係者","公式作品著作権フラグ","関係者別人物著作権フラグ","青空文庫公式分類","新A/B/C判定","自動判定理由","運営者の個別判定","個別判定理由","技術的な利用可否","技術判定理由","正式な権利承認状態","サービス上の公開状態","旧A/B/C判定（初期30作家のみ）","図書カードURL","テキストURL","XHTML/HTML URL","底本情報","初出","入力者","校正者","データ取得日","備考"], dataFile:"works.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newWorks.length, widths:[14,38,42,42,72,28,46,24,16,90,18,72,18,72,22,22,34,72,72,72,90,36,28,28,18,84], headerRow:5, filterRow:5, freezeRows:5, freezeCols:3, statusColumns:{ official:7, rights:8, manual:10, technical:12, approval:14, publication:15, old:16 } },
+  { name:"全作品権利台帳", title:"全作品権利台帳", subtitle:"自動分類・運営者判定・承認・公開・技術状態を独立表示。", headers:RIGHTS_LEDGER_WORK_HEADERS, dataFile:"works.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newWorks.length, widths:[14,38,42,42,72,28,46,24,16,90,18,72,18,72,22,22,34,72,72,72,90,36,28,28,18,84], headerRow:5, filterRow:5, freezeRows:5, freezeCols:3, statusColumns:{ official:7, rights:8, manual:10, technical:12, approval:14, publication:15, old:16 } },
   { name:"権利関係者一覧", title:"権利関係者一覧", subtitle:"人物・役割単位の著作者、翻訳者、校訂者、編者等。", headers:["作品ID","作品名","人物ID","関係者名","役割","生年月日","没年月日","人物著作権フラグ","CSV行数","青空文庫公式分類","新A/B/C判定","判定理由","データ取得日"], dataFile:"relations.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newRelations.length, widths:[14,38,16,34,22,18,18,26,14,24,16,90,18], headerRow:5, filterRow:5, freezeRows:5, freezeCols:3, statusColumns:{ official:9, rights:10 } },
   { name:"権利要確認作品", title:"権利要確認作品", subtitle:"権利フラグ・関係者の欠落、未知、矛盾。技術問題は別分類。", headers:["作品ID","作品名","著者名","作品著作権フラグ","関係者別人物フラグ","新A/B/C判定","判定理由","図書カードURL","底本情報","備考"], dataFile:"review.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newReview.length, widths:[14,38,42,42,52,16,90,72,90,84], headerRow:5, filterRow:5, freezeRows:5, freezeCols:3, statusColumns:{ rights:5 } },
   { name:"権利利用不可作品", title:"権利利用不可作品", subtitle:"著作権ありフラグあり・許諾根拠未確認。", headers:["作品ID","作品名","著者名","作品著作権フラグ","関係者別人物フラグ","新A/B/C判定","判定理由","図書カードURL","底本情報","備考"], dataFile:"unavailable.jsonl", dataStartRow:6, dataStartColumn:2, rowCount:newUnavailable.length, widths:[14,38,42,42,52,16,90,72,90,84], headerRow:5, filterRow:5, freezeRows:5, freezeCols:3, statusColumns:{ rights:5 } },
