@@ -31,7 +31,7 @@
 
 ## 検証状況
 
-直近の実装作業で次の確認が成功したと記録されている。今回の保存作業では再実行していない。
+次のコード確認が成功したと記録されている。今回の開発保存時には再実行していない。
 
 - `npm run test:aozora-commercial-rights`：60件成功。
 - `npx tsc --noEmit`：成功。
@@ -40,9 +40,13 @@
 
 未完了・未確認事項：
 
-- migration 003 のPostgreSQL実動作試験（有効化・無効化・再有効化、個別停止優先、件数と履歴、ロールバック）は未完了。
-- 一時Supabaseブランチ作成は現在のプランでは利用不可と判定され、プラン変更は行っていない。Docker DesktopのLinux engineも利用可能な状態ではなかった。別の承認済み隔離PostgreSQL環境が必要。
+- Docker Engineが利用可能になった後、networkなし・ホストポートなし・tmpfsのPostgreSQL 17.12で、既存rights-scope prerequisiteとmigration 001〜003を適用して状態遷移を実動作検証した。
+- 初回実行でイベント記録RPCの `RETURNING event_id INTO event_id` が列名とPL/pgSQL変数名の衝突で失敗した。同型の戻り値変数を3本のmigrationで `inserted_event_id` に変更し、修正版SQLでmigration一式と11項目の隔離試験が成功した。
+- 検証項目：draft中は未承認、法務根拠欠落とpreview件数不一致の拒否、一括A承認、B/C対象外、個別停止による利用・公開阻止、再開、無効化、再有効化と履歴保持、後続catalog importのA自動承認、RPC権限、各イベントRPCのevent ID返却。
+- テストに使ったA/B/C作品、承認・法務欄、停止・公開記録は合成データのみ。試験全体を `ROLLBACK` し、rollback後はdraft/unconfirmedの基準2件、policy event 0件、import 0件であることを確認した。一時コンテナは停止し、tmpfsのDBは破棄した。
+- 試験用baselineはmigration 20261128000100と、20261121000100から必要な旧rights-table / manual-stop helper interfaceを隔離環境に再現したもの。Supabase全サービスや全migration chainの再現ではない。アプリのブラウザー操作・REST経由の管理画面試験は未実施。
 - 003 migrationのstaging適用状況、管理者認証付きブラウザー操作、stagingでの実際の有効化操作は今回確認していない。
+- 一時Supabaseブランチ作成は現在のプランでは利用不可と判定され、プラン変更は行っていない。
 - 法務相談の完了や承認記録は作成していない。弁護士相談前のため、基準はdraftのままとする。
 
 ## 台帳・原本・資料の保存先
@@ -70,4 +74,4 @@
 
 ## ローカルのみの残存変更
 
-保存コミットに含めない既存変更は `tsconfig.json` と追跡済みの `supabase/.temp/cli-latest`。今回の権利台帳保存に不要なため、そのまま保全する。`.local-assets/` と `outputs/` の権利台帳資料もGit外のローカル保全物として残す。
+保存対象外の既存変更は `tsconfig.json` と追跡済みの `supabase/.temp/cli-latest`。今回の権利台帳保存に不要なため、そのまま保全する。隔離試験の合成SQLは `tmp/rights-ledger-isolated-bootstrap-20261212.sql` と `tmp/rights-ledger-isolated-exercise-20261212.sql` にローカル保持している。Git管理外で、synthetic fixture専用のため共有環境へ接続して実行しない。`.local-assets/` と `outputs/` の権利台帳資料もGit外のローカル保全物として残す。

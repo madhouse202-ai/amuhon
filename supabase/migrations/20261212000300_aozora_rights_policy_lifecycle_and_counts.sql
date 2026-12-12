@@ -528,7 +528,7 @@ create or replace function public.record_amuhon_aozora_rights_approval_v1(
   p_work_id text, p_action text, p_reason text, p_evidence_reference text,
   p_license_reference text, p_actor text
 ) returns jsonb language plpgsql security definer set search_path = pg_catalog, pg_temp as $$
-declare target public.amuhon_aozora_rights_catalog_works%rowtype; state jsonb; event_id bigint;
+declare target public.amuhon_aozora_rights_catalog_works%rowtype; state jsonb; inserted_event_id bigint;
 begin
   if p_action not in ('approve','suspend','revoke') or length(btrim(coalesce(p_reason,''))) not between 1 and 2000 or
      length(btrim(coalesce(p_evidence_reference,''))) not between 1 and 2000 or coalesce(p_actor,'') !~ '^[0-9a-f-]{36}$' then
@@ -546,8 +546,8 @@ begin
     license_reference,policy_id,policy_version,actor)
   values(target.work_id,target.import_id,target.rights_facts_sha256,p_action,btrim(p_reason),btrim(p_evidence_reference),
     nullif(btrim(p_license_reference),''),'AMUHON-AOZORA-COMMERCIAL-USE',
-    coalesce(state ->> 'activePolicyVersion','2.0.0'),p_actor) returning event_id into event_id;
-  return jsonb_build_object('saved',true,'eventId',event_id);
+    coalesce(state ->> 'activePolicyVersion','2.0.0'),p_actor) returning event_id into inserted_event_id;
+  return jsonb_build_object('saved',true,'eventId',inserted_event_id);
 end;
 $$;
 revoke all on function public.record_amuhon_aozora_rights_approval_v1(text,text,text,text,text,text) from public, anon, authenticated, service_role;
