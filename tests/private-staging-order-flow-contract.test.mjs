@@ -9,14 +9,14 @@ import {
 
 const key = "2cda6d04-27ec-40e1-880b-9444c16a0a11";
 
-function payload(workCount, pageCount, extra = {}) {
+function payload(workCount, pageCount, extra = {}, coverStyle = "classic", coverColor = "green") {
   return {
     idempotencyKey: key,
     book: {
       title: "本人限定テスト",
       editor: "試験",
-      coverStyle: "classic",
-      coverColor: "green",
+      coverStyle,
+      coverColor,
       productionLayoutVersion: "a6-perfect-binding-2-v2",
       works: Array.from({ length: workCount }, (_, index) => ({
         id: String(index + 1),
@@ -39,6 +39,17 @@ test("private staging draft accepts owner-only selections at supported page size
     assert.equal(parsed?.pageCount, pages);
     assert.equal(parsed?.idempotencyKey, key);
   }
+});
+
+test("private staging draft preserves all cover designs and color variants", () => {
+  for (const coverStyle of ["classic", "free", "botanical"]) {
+    for (const coverColor of ["red", "blue", "green"]) {
+      const parsed = parsePrivateStagingOrderDraft(payload(1, 24, {}, coverStyle, coverColor));
+      assert.equal(parsed?.book.coverStyle, coverStyle);
+      assert.equal(parsed?.book.coverColor, coverColor);
+    }
+  }
+  assert.equal(parsePrivateStagingOrderDraft(payload(1, 24, {}, "unknown", "red")), null);
 });
 
 test("unsupported page counts fail closed; pages above the priced band stay unchargeable", () => {

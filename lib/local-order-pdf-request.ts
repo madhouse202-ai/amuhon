@@ -48,7 +48,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
   const editor = boundedText(source.editor, 100);
   const productionLayoutVersion = parseBodyLayoutVersion(source.productionLayoutVersion);
   if (!title || !editor ||
-      (source.coverStyle !== "classic" && source.coverStyle !== "free") ||
+      (source.coverStyle !== "classic" && source.coverStyle !== "free" && source.coverStyle !== "botanical") ||
       (source.coverColor !== "red" && source.coverColor !== "blue" && source.coverColor !== "green") ||
       productionLayoutVersion === null ||
       !Number.isInteger(raw.bodyPdfPageCount) ||

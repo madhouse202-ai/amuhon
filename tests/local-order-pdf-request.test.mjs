@@ -31,6 +31,15 @@ test("accepts a bounded Aozora snapshot and preserves work order", () => {
   assert.deepEqual(parsed?.book.works.map((work) => work.id), ["000015"]);
 });
 
+test("renderer request preserves the botanical design and selected color", () => {
+  const parsed = parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, coverStyle: "botanical", coverColor: "blue" },
+  });
+  assert.equal(parsed?.book.coverStyle, "botanical");
+  assert.equal(parsed?.book.coverColor, "blue");
+});
+
 test("renderer request validates explicit current and legacy layout versions independently", () => {
   const current = parseLocalOrderPdfRequest({
     ...validInput,

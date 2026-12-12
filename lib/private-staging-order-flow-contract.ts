@@ -52,7 +52,7 @@ export function parsePrivateStagingOrderDraft(value: unknown): PrivateStagingOrd
       !Array.isArray(rawBook.works) || rawBook.works.length < 1 || rawBook.works.length > 10) return null;
   const title = boundedString(rawBook.title, 200);
   const editor = boundedString(rawBook.editor, 100);
-  if (!title || !editor || (rawBook.coverStyle !== "classic" && rawBook.coverStyle !== "free") ||
+  if (!title || !editor || (rawBook.coverStyle !== "classic" && rawBook.coverStyle !== "free" && rawBook.coverStyle !== "botanical") ||
       (rawBook.coverColor !== "red" && rawBook.coverColor !== "blue" && rawBook.coverColor !== "green")) return null;
   const pageCount = value.declaredBodyPdfPageCount;
   if (!Number.isInteger(pageCount) || !isSubmissionPageCount(pageCount as number, CURRENT_BODY_LAYOUT_VERSION)) return null;

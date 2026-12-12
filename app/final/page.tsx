@@ -1131,7 +1131,9 @@ export default function FinalPage() {
                   />
                   <div className="min-w-0">
                     <h3 className="font-semibold">表紙</h3>
-                    <p className="mt-1 break-words text-sm text-stone-600">{data.coverStyle === "classic" ? "基本デザイン" : "自由デザイン"}・{coverSummaryPalette.label}</p>
+                    <p className="mt-1 break-words text-sm text-stone-600">
+                      {data.coverStyle === "classic" ? "基本デザイン" : data.coverStyle === "botanical" ? "植物版画" : "自由デザイン"}・{coverSummaryPalette.label}
+                    </p>
                     <button className="mt-2 min-h-10 break-words text-left text-sm font-medium text-emerald-900 underline underline-offset-4" type="button" onClick={openSpreadCover} disabled={!submissionPageCountValid}>
                       表紙を確認・変更
                     </button>

@@ -1,7 +1,7 @@
 import { parseAozoraCommercialRightsSnapshot, type AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import { CURRENT_BODY_LAYOUT_VERSION, parseBodyLayoutVersion, type BodyLayoutVersion } from "./production.ts";
 
-export type CoverStyle = "classic" | "free";
+export type CoverStyle = "classic" | "free" | "botanical";
 
 export type CoverColor = "red" | "blue" | "green";
 
@@ -135,7 +135,7 @@ export function readBookDraft(): BookDraftReadResult {
     typeof data.title !== "string" ||
     typeof data.editor !== "string" ||
     productionLayoutVersion === null ||
-    (data.coverStyle !== "classic" && data.coverStyle !== "free") ||
+    (data.coverStyle !== "classic" && data.coverStyle !== "free" && data.coverStyle !== "botanical") ||
     (data.coverColor !== "red" && data.coverColor !== "blue" && data.coverColor !== "green")
   ) {
     return { status: "corrupt" };

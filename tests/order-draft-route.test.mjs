@@ -157,6 +157,25 @@ test("order draft RPC stores only upload-token hash and returns the capability i
   assert.equal(result.order.status, "draft");
 });
 
+test("order draft preserves the botanical cover selection and selected ink color", async () => {
+  const payload = structuredClone(input);
+  payload.book.coverStyle = "botanical";
+  payload.book.coverColor = "green";
+  const { response, calls } = await invoke(async () => Response.json({
+    id: "d9d71ea0-115c-4b26-8c1d-86bead2aecc4",
+    status: "draft",
+    createdAt: "2026-10-20T00:00:00.000Z",
+    created: true,
+    uploadTokenAccepted: true,
+  }), { payload });
+  const draftCall = calls.find((call) => call.url.endsWith("/rpc/create_amuhon_order_draft_with_upload_token"));
+  const snapshot = JSON.parse(String(draftCall.init.body)).p_book_snapshot;
+
+  assert.equal(response.status, 201);
+  assert.equal(snapshot.coverStyle, "botanical");
+  assert.equal(snapshot.coverColor, "green");
+});
+
 test("same idempotency key can receive a fresh capability on safe draft retry", async () => {
   const { response } = await invoke(async () => Response.json({
     id: "d9d71ea0-115c-4b26-8c1d-86bead2aecc4",

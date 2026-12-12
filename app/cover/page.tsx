@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { CreationProgress } from "@/app/creation-progress";
 import { DraftSaveStatus } from "@/app/draft-save-status";
@@ -273,7 +274,37 @@ export default function CoverPage() {
           >
             自由デザイン
           </button>
+
+          <button
+            type="button"
+            onClick={() => updateDraft((current) => ({ ...current, coverStyle: "botanical" }))}
+            disabled={!bookData}
+            aria-pressed={coverStyle === "botanical"}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "10px",
+              padding: "8px 14px",
+              borderRadius: "6px",
+              border: coverStyle === "botanical" ? "2px solid #111" : "1px solid #ccc",
+              background: coverStyle === "botanical" ? "#f0f0f0" : "#fff",
+              cursor: "pointer",
+            }}
+          >
+            <Image
+              src="/covers/botanical-letterpress.png"
+              alt=""
+              width={74}
+              height={52}
+              unoptimized
+              style={{ width: "74px", height: "52px", objectFit: "cover", borderRadius: "3px" }}
+            />
+            植物版画
+          </button>
         </div>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-stone-600">
+          植物と鳥の枠に書名・編者名を重ねます。赤・青・緑は版画のインク色です。飾り枠は断裁線から3mm内側に配置します。原画は各面約191dpiで、印刷用PNGは350dpiの寸法で出力します（拡大によって原画の細部が増えることはありません）。
+        </p>
       </section>
 
       {/* 表紙カラー */}

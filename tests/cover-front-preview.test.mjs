@@ -19,6 +19,24 @@ test("front cover preview crops the print PNG trim panel without changing print 
   assert.ok(Math.abs(crop.height - (148 / layout.coverHeightMm * layout.pixelHeight)) < 0.001);
 });
 
+test("botanical cover option uses the shared spread renderer and reports its source resolution", async () => {
+  const [cover, final, renderer] = await Promise.all([
+    source("../app/cover/page.tsx"),
+    source("../app/final/page.tsx"),
+    source("../lib/cover-renderer.ts"),
+  ]);
+  assert.match(cover, /coverStyle: "botanical"/);
+  assert.match(cover, /\/covers\/botanical-letterpress\.png/);
+  assert.match(cover, /断裁線から3mm内側/);
+  assert.match(cover, /約191dpi/);
+  assert.match(final, /data\.coverStyle === "botanical" \? "植物版画"/);
+  assert.match(renderer, /drawBotanicalPanel\(context, botanicalArtwork/);
+  assert.match(renderer, /BOTANICAL_PANEL_RESOLUTION_DPI/);
+  assert.match(renderer, /const safeWidth = trimWidth - BOTANICAL_SAFE_INSET_MM \* 2/);
+  assert.match(renderer, /const safeHeight = trimHeight - BOTANICAL_SAFE_INSET_MM \* 2/);
+  assert.match(renderer, /context\.drawImage\(\s*image,\s*sourceX,\s*0,\s*sourceWidth,\s*BOTANICAL_IMAGE_HEIGHT,/);
+});
+
 test("buyer cover editing uses a screen-sized spread; print cover generation is renderer-only", async () => {
   const [cover, final, preview, renderer] = await Promise.all([
     source("../app/cover/page.tsx"),

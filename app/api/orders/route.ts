@@ -70,7 +70,7 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
   if (!input || typeof input !== "object") return null;
   const raw = input as Record<string, unknown>;
   if (!Array.isArray(raw.works) || raw.works.length < 1 || raw.works.length > MAX_WORKS) return null;
-  if (raw.coverStyle !== "classic" && raw.coverStyle !== "free") return null;
+  if (raw.coverStyle !== "classic" && raw.coverStyle !== "free" && raw.coverStyle !== "botanical") return null;
   if (raw.coverColor !== "red" && raw.coverColor !== "blue" && raw.coverColor !== "green") return null;
 
   const title = boundedString(raw.title, 200);

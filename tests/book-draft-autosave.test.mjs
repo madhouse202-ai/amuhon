@@ -63,6 +63,30 @@ test("the existing draft format survives a page or browser restart", () => {
   ]);
 });
 
+test("botanical cover choice is saved while existing classic and free drafts remain readable", () => {
+  const botanical = {
+    works: [work],
+    title: "植物版画の本",
+    editor: "編者",
+    coverStyle: "botanical",
+    coverColor: "green",
+  };
+
+  saveBookData(botanical);
+  const afterReload = readBookDraft();
+  assert.equal(afterReload.status, "ready");
+  assert.equal(afterReload.data.coverStyle, "botanical");
+  assert.equal(afterReload.data.coverColor, "green");
+
+  for (const coverStyle of ["classic", "free"]) {
+    storage.set("amuhon-book", JSON.stringify({ ...botanical, coverStyle, coverColor: "red" }));
+    const legacy = readBookDraft();
+    assert.equal(legacy.status, "ready");
+    assert.equal(legacy.data.coverStyle, coverStyle);
+    assert.equal(legacy.data.coverColor, "red");
+  }
+});
+
 test("a missing draft starts with the compatible defaults without writing over storage", () => {
   const result = readBookDraft();
 

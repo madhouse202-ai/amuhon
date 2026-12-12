@@ -98,6 +98,15 @@ test("render job accepts only an ordered bounded book and matching preloaded tex
   assert.equal(parsed.works[0].text, validJob.works[0].text);
 });
 
+test("render job preserves the botanical cover option for print asset generation", () => {
+  const botanicalJob = structuredClone(validJob);
+  botanicalJob.book.coverStyle = "botanical";
+  botanicalJob.book.coverColor = "green";
+  const parsed = parsePdfRenderJob(botanicalJob);
+  assert.equal(parsed?.book.coverStyle, "botanical");
+  assert.equal(parsed?.book.coverColor, "green");
+});
+
 test("render job rejects arbitrary render targets, mismatched text, unknown fields, and invalid job ids", () => {
   for (const mutation of [
     (input) => { input.renderUrl = "https://example.com"; },
