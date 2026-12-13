@@ -1,4 +1,4 @@
-export const MAX_NOTO_CDP_IN_FLIGHT = 4;
+export const MAX_NOTO_CDP_IN_FLIGHT = 16;
 
 export type NotoPlatformFont = {
   familyName?: string;
@@ -12,7 +12,7 @@ export type NotoInspectionTarget = {
   sheetIndex: number;
 };
 
-/** Inspect each node once, with a small bounded batch while one sheet is painted. */
+/** Inspect each node once, with a bounded batch while one sheet is painted. */
 export async function inspectNotoTargetsBySheet<TTarget extends NotoInspectionTarget>(
   targets: readonly TTarget[],
   prepareSheet: (sheetIndex: number) => Promise<void>,

@@ -29,6 +29,36 @@ export function unitCharacterCount(unit: LayoutUnit): number {
   return Array.from(unit.text).length;
 }
 
+export type PositionedLayoutRun = {
+  text: string;
+  ruby?: string;
+  characterCount: number;
+  inlineOffset: number;
+};
+
+/** Coalesce adjacent plain glyphs for the isolated PDF renderer without changing their em positions. */
+export function groupLayoutUnitsForRendering(units: readonly LayoutUnit[]): PositionedLayoutRun[] {
+  const runs: PositionedLayoutRun[] = [];
+  let inlineOffset = 0;
+  for (const unit of units) {
+    const characterCount = unitCharacterCount(unit);
+    const previous = runs.at(-1);
+    if (!unit.ruby && previous && !previous.ruby) {
+      previous.text += unit.text;
+      previous.characterCount += characterCount;
+    } else {
+      runs.push({
+        text: unit.text,
+        ...(unit.ruby ? { ruby: unit.ruby } : {}),
+        characterCount,
+        inlineOffset,
+      });
+    }
+    inlineOffset += characterCount;
+  }
+  return runs;
+}
+
 function isLineStartKinsoku(char: string) {
   return "、。，．：；？！‼⁇⁈⁉・ヽヾ々ー）］】〕〉》」』〙〗〟’”｣｝〉》".includes(char);
 }

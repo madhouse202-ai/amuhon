@@ -922,7 +922,7 @@ export async function renderLocalFinalBodyPdf(
               kanjiCellCount: cellText.filter((text) => hasGlyphText(text) && /\p{Script=Han}/u.test(text)).length,
               hiraganaCellCount: cellText.filter((text) => hasGlyphText(text) && /\p{Script=Hiragana}/u.test(text)).length,
               punctuationCellCount: cellText.filter((text) => hasGlyphText(text) && /[、。，．！？「」『』（）［］…・：；ー]/u.test(text)).length,
-              representativeCellIndexes: Object.values(categoryIndexes).filter((index) => index >= 0),
+              representativeCellIndexes: [...new Set(Object.values(categoryIndexes).filter((index) => index >= 0))],
               representativeRubyIndex: nonEmptyRubyIndexes[0] ?? -1,
               cellCategories: cellText.map(classifyText),
               cellColumnIndexes: cells.map((cell) => columns.findIndex((column) => column.contains(cell))),

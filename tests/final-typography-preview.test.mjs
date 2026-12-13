@@ -247,6 +247,7 @@ test("local PDF diagnostic stages emit only fixed start, success, and failure co
   assert.match(renderer, /fallbackLayoutTextRootCount/);
   assert.match(renderer, /const targets = await page\.evaluate/);
   assert.match(renderer, /CSS\.getPlatformFontsForNode/);
+  assert.match(renderer, /representativeCellIndexes:\s*\[\.\.\.new Set\(Object\.values\(categoryIndexes\)/);
   assert.match(renderer, /DOM\.getDocument", \{ depth: -1, pierce: true \}/);
   assert.match(renderer, /node\.nodeType === 3/);
   assert.match(renderer, /uniqueFallbackTextNodeCount/);

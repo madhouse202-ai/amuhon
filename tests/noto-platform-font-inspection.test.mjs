@@ -24,9 +24,9 @@ function makeTargets(count, sheetIndex = 0) {
 }
 
 test("bounded same-sheet inspection preserves sequential order and font decisions", async () => {
-  const targets = [...makeTargets(9, 0), ...makeTargets(3, 1).map((target) => ({
+  const targets = [...makeTargets(33, 0), ...makeTargets(4, 1).map((target) => ({
     ...target,
-    nodeId: target.nodeId + 9,
+    nodeId: target.nodeId + 33,
   }))];
   const sequential = [];
   for (const target of targets) sequential.push([target.nodeId, notoReport.some(isNotoSerifJpRenderedFont)]);
@@ -50,8 +50,8 @@ test("bounded same-sheet inspection preserves sequential order and font decision
     (target, fonts) => consumed.push([target.nodeId, fonts.some(isNotoSerifJpRenderedFont)]),
   );
 
-  assert.equal(MAX_NOTO_CDP_IN_FLIGHT, 4);
-  assert.equal(maximumActive, 4);
+  assert.equal(MAX_NOTO_CDP_IN_FLIGHT, 16);
+  assert.equal(maximumActive, 16);
   assert.deepEqual(preparedSheets, [0, 1]);
   assert.equal(completedCount, targets.length);
   assert.deepEqual(inspected, targets.map((target) => target.nodeId));

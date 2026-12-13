@@ -6,11 +6,32 @@ import {
   calculateTocLayout,
   calculateWorkStartPages,
   estimateBodyPageCount,
+  groupLayoutUnitsForRendering,
   paginateTocEntries,
   SOURCE_WORKS_PER_PAGE,
   splitTextIntoPages,
 } from "../lib/book-layout.ts";
 import { LEGACY_BODY_LAYOUT_VERSION } from "../lib/production.ts";
+
+test("compact body render runs preserve text, ruby, order, and fixed em offsets", () => {
+  const units = [
+    { type: "text", text: "春" },
+    { type: "text", text: "の" },
+    { type: "text", text: "小径", ruby: "こみち" },
+    { type: "text", text: "と" },
+    { type: "text", text: "本" },
+  ];
+  const runs = groupLayoutUnitsForRendering(units);
+
+  assert.deepEqual(runs, [
+    { text: "春の", characterCount: 2, inlineOffset: 0 },
+    { text: "小径", ruby: "こみち", characterCount: 2, inlineOffset: 2 },
+    { text: "と本", characterCount: 2, inlineOffset: 4 },
+  ]);
+  assert.equal(runs.map((run) => run.text).join(""), units.map((unit) => unit.text).join(""));
+  assert.equal(runs.filter((run) => run.ruby).map((run) => run.ruby).join(""), "こみち");
+  assert.equal(runs.at(-1).inlineOffset + runs.at(-1).characterCount, 6);
+});
 
 test("estimates body pages with the same column limits and ruby parent-character counting", () => {
   assert.equal(estimateBodyPageCount("あ".repeat(639)), 1);

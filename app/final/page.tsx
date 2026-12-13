@@ -30,6 +30,7 @@ import {
   CHARS_PER_COLUMN,
   COLUMNS_PER_PAGE,
   calculateFinishedBookLayout,
+  groupLayoutUnitsForRendering,
   SOURCE_WORKS_PER_PAGE,
   splitTextIntoPages,
   unitCharacterCount,
@@ -378,6 +379,9 @@ function BodyPage({
       ),
     ).fill(null),
   ];
+  const useCompactTextRuns = process.env.NODE_ENV === "development" ||
+    process.env.AMUHON_PDF_RENDERER_INTERNAL_MODE === "true" ||
+    isIsolatedPdfRenderer();
 
   return (
     <VerticalPage
@@ -453,33 +457,33 @@ function BodyPage({
               }}
             >
               {column
-                ? column.map((unit, unitIndex) => {
-                    const inlineOffset = column
+                ? (useCompactTextRuns
+                  ? groupLayoutUnitsForRendering(column)
+                  : column.map((unit, unitIndex) => ({
+                    text: unit.text,
+                    ...(unit.ruby ? { ruby: unit.ruby } : {}),
+                    characterCount: unitCharacterCount(unit),
+                    inlineOffset: column
                       .slice(0, unitIndex)
-                      .reduce(
-                        (total, previous) => total + unitCharacterCount(previous),
-                        0,
-                      );
-
-                    return (
-                      <span
-                        key={unitIndex}
-                        className="print-character-cell"
-                        data-unit-character-count={unitCharacterCount(unit)}
-                        style={{
-                          insetInlineStart: `${inlineOffset}em`,
-                          inlineSize: `${unitCharacterCount(unit)}em`,
-                        }}
-                      >
-                        {unit.text}
-                        {unit.ruby ? (
-                          <span className="print-character-cell__ruby" aria-hidden="true">
-                            {unit.ruby}
-                          </span>
-                        ) : null}
-                      </span>
-                    );
-                  })
+                      .reduce((total, previous) => total + unitCharacterCount(previous), 0),
+                  }))).map((run, runIndex) => (
+                    <span
+                      key={runIndex}
+                      className="print-character-cell"
+                      data-unit-character-count={run.characterCount}
+                      style={{
+                        insetInlineStart: `${run.inlineOffset}em`,
+                        inlineSize: `${run.characterCount}em`,
+                      }}
+                    >
+                      {run.text}
+                      {run.ruby ? (
+                        <span className="print-character-cell__ruby" aria-hidden="true">
+                          {run.ruby}
+                        </span>
+                      ) : null}
+                    </span>
+                  ))
                 : null}
             </div>
           ),
