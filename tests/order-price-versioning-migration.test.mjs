@@ -48,3 +48,15 @@ test("checkout, webhook, reconciliation, and paid-notification RPCs use one vers
   assert.match(migration, /''pricingVersion'', target\.pricing_version/);
   assert.match(migration, /revoke all on function public\.apply_amuhon_stripe_checkout_paid_v2[\s\S]*?grant execute on function public\.apply_amuhon_stripe_checkout_paid_v2[\s\S]*?to service_role/i);
 });
+
+test("price CASE replacement preserves the original statement terminator", () => {
+  const match = migration.match(/\$old_price\$([\s\S]*?)\$old_price\$/);
+  assert.ok(match);
+  const pattern = match[1].trim();
+  assert.match(pattern, /end$/);
+  assert.doesNotMatch(pattern, /end\[;\]/);
+  const jsPattern = pattern.replaceAll("[[:space:]]", "\\s");
+  const existing = `expected_amount := case\n  when target.body_pdf_page_count between 24 and 100 then 1980\n  when target.body_pdf_page_count between 101 and 150 then 2280\n  when target.body_pdf_page_count between 151 and 200 then 2580\n  when target.body_pdf_page_count between 201 and 250 then 2880\n  when target.body_pdf_page_count between 251 and 300 then 3180\n  else null\nend;\nnext_statement := 1;`;
+  const replaced = existing.replace(new RegExp(jsPattern, "gi"), "public.price_fn(target.body_pdf_page_count, target.pricing_version)");
+  assert.match(replaced, /^expected_amount := public\.price_fn\(target\.body_pdf_page_count, target\.pricing_version\);\nnext_statement := 1;$/);
+});
