@@ -25,6 +25,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     return Response.json({
       status: result.data.status,
       pageCount: result.data.pageCount,
+      pricingVersion: result.data.pricingVersion,
       filesVerified: result.data.filesVerified === true,
       quotedAmountYen: result.data.quotedAmountYen,
       amountYen: result.data.amountYen,

@@ -7,7 +7,6 @@ import { Upload } from "tus-js-client";
 
 import { bookLayoutKey, loadBookData, type BookData } from "@/lib/book";
 import { isSubmissionPageCount } from "@/lib/production";
-import { quoteOrderPrice } from "@/lib/order-pricing";
 import { createOrderTusHeaders, inspectOrderTusCredentials } from "@/lib/order-tus";
 import { getSupabasePublicCredential } from "@/lib/supabase-public-credential";
 import { FINAL_PRELOADED_WORKS_SESSION_KEY, parseFinalPreviewWorkTexts } from "@/lib/final-typography-preview";
@@ -659,8 +658,7 @@ export default function OrderPage() {
     ? new Intl.NumberFormat("ja-JP", { style: "currency", currency: "JPY" }).format(checkoutSummary.quotedAmountYen as number)
     : null;
   const priceUnavailable = checkoutSummary?.filesVerified === true &&
-    Number.isSafeInteger(checkoutSummary.pageCount) &&
-    quoteOrderPrice(checkoutSummary.pageCount as number) === null;
+    !Number.isSafeInteger(checkoutSummary.quotedAmountYen);
   const priceLabel = priceUnavailable
     ? "未設定（このページ数は現在注文できません）"
     : confirmedPrice

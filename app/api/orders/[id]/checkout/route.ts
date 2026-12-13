@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
-import { quoteOrderPrice } from "../../../../../lib/order-pricing.ts";
+import {
+  CURRENT_ORDER_PRICE_VERSION,
+  LEGACY_ORDER_PRICE_VERSION,
+  quoteOrderPrice,
+} from "../../../../../lib/order-pricing.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { checkoutRecordExceptionCode, checkoutRecordFailureCode } from "../../../../../lib/order-checkout-diagnostics.ts";
@@ -188,7 +192,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       !Number.isFinite(attemptStartedAt) || attemptStartedAt > Date.now() + 60_000 || attemptStartedAt < Date.now() - 45 * 60_000) {
     return fail("決済情報を安全に確認できませんでした。注文状況を確認してください。", 409);
   }
-  const quote = quoteOrderPrice(pageCount as number);
+  const pricingVersion = begin.data.pricingVersion;
+  if (pricingVersion !== LEGACY_ORDER_PRICE_VERSION && pricingVersion !== CURRENT_ORDER_PRICE_VERSION) {
+    return fail("注文時の価格条件を確認できませんでした。決済を停止しました。", 409);
+  }
+  const quote = quoteOrderPrice(pageCount as number, pricingVersion);
   if (!quote || quote.amountYen !== amountYen) return fail("サーバーの価格条件が一致しません。決済を停止しました。", 409);
 
   const origin = process.env.ORDER_APP_ORIGIN;

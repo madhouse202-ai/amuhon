@@ -258,7 +258,7 @@ test("explicit live mode creates and records only a matching live Checkout Sessi
     if (url.endsWith("/rpc/begin_amuhon_order_checkout_v2")) {
       const args = JSON.parse(String(init.body));
       assert.equal(args.p_livemode, true);
-      return Response.json({ state: "create_session", attemptId, pageCount: 64, amountYen: 1980, currency: "JPY", attemptStartedAt: startedAt, livemode: true });
+      return Response.json({ state: "create_session", attemptId, pageCount: 64, amountYen: 1980, pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: true });
     }
     if (url.endsWith("/rpc/get_amuhon_stripe_checkout_allowed_hosts_v1")) return Response.json({ hosts: ["checkout.stripe.com"] });
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
@@ -299,14 +299,14 @@ test("checkout charges only the database-authorized server amount and records an
       assert.equal(args.p_order_id, ORDER_ID);
       assert.equal(args.p_livemode, false);
       assert.match(args.p_upload_token_hash, /^[a-f0-9]{64}$/);
-      return Response.json({ state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: startedAt, livemode: false });
+      return Response.json({ state: "create_session", attemptId, pageCount: 24, amountYen: 1480, pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: false });
     }
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
       assert.equal(init.headers.Authorization, "Bearer sk_test_server-only-key");
       assert.equal(init.redirect, "error");
       assert.match(init.headers["Idempotency-Key"], new RegExp(`${ORDER_ID}-${attemptId}$`));
       const form = new URLSearchParams(String(init.body));
-      assert.equal(form.get("line_items[0][price_data][unit_amount]"), "1980");
+      assert.equal(form.get("line_items[0][price_data][unit_amount]"), "1480");
       assert.equal(form.get("line_items[0][price_data][currency]"), "jpy");
       assert.equal(form.get("payment_method_types[0]"), "card");
       assert.equal(form.get("metadata[order_id]"), ORDER_ID);
@@ -314,7 +314,7 @@ test("checkout charges only the database-authorized server amount and records an
       assert.match(form.get("success_url"), /session_id=%7BCHECKOUT_SESSION_ID%7D|session_id=\{CHECKOUT_SESSION_ID\}/);
       return Response.json({
         id: "cs_test_abc123", url: CHECKOUT_URL, expires_at: Number(form.get("expires_at")),
-        object: "checkout.session", livemode: false, status: "open", mode: "payment", currency: "jpy", amount_total: 1980, client_reference_id: ORDER_ID,
+        object: "checkout.session", livemode: false, status: "open", mode: "payment", currency: "jpy", amount_total: 1480, client_reference_id: ORDER_ID,
         metadata: { order_id: ORDER_ID, checkout_attempt_id: attemptId },
       });
     }
@@ -335,11 +335,34 @@ test("checkout charges only the database-authorized server amount and records an
   assert.equal(JSON.stringify(returned).includes("sk_test_"), false);
 });
 
+test("500-page Checkout uses the database quote at the upper price boundary", async () => {
+  const attemptId = "5c8c89d2-1000-4f6e-8db2-2bda904b5710";
+  const startedAt = new Date(Date.now() - 1000).toISOString();
+  let chargedYen;
+  const response = await invoke(async (input, init = {}) => {
+    const url = String(input);
+    if (url.endsWith("/rpc/begin_amuhon_order_checkout_v2")) {
+      return Response.json({ state: "create_session", attemptId, pageCount: 500, amountYen: 4780,
+        pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: false });
+    }
+    if (url === "https://api.stripe.com/v1/checkout/sessions") {
+      const form = new URLSearchParams(String(init.body));
+      chargedYen = Number(form.get("line_items[0][price_data][unit_amount]"));
+      return Response.json(validSessionResponse(attemptId, Number(form.get("expires_at")), { amount_total: 4780 }));
+    }
+    if (url.endsWith("/rpc/record_amuhon_order_checkout_session_v2")) return Response.json({ state: "recorded" });
+    throw new Error("unexpected request target");
+  });
+  assert.equal(response.status, 200);
+  assert.equal(chargedYen, 4780);
+});
+
 test("unverified files, unsupported page counts, and SQL price mismatches never call Stripe", async () => {
   for (const beginResult of [
     { state: "error" },
-    { state: "create_session", attemptId: "5c8c89d2-1000-4f6e-8db2-2bda904b5710", pageCount: 301, amountYen: 3180, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false },
-    { state: "create_session", attemptId: "5c8c89d2-1000-4f6e-8db2-2bda904b5710", pageCount: 24, amountYen: 1, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false },
+    { state: "create_session", attemptId: "5c8c89d2-1000-4f6e-8db2-2bda904b5710", pageCount: 501, amountYen: 4780, pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false },
+    { state: "create_session", attemptId: "5c8c89d2-1000-4f6e-8db2-2bda904b5710", pageCount: 24, amountYen: 1, pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false },
+    { state: "create_session", attemptId: "5c8c89d2-1000-4f6e-8db2-2bda904b5710", pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false },
   ]) {
     let stripeCalls = 0;
     const response = await invoke(async (input) => {
@@ -373,7 +396,7 @@ test("retrying an uncertain Stripe request reuses the exact idempotency key and 
   const mockFetch = async (input, init = {}) => {
     const url = String(input);
     if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: startedAt, livemode: false,
+      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: false,
     });
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
       stripeBodies.push(String(init.body));
@@ -405,7 +428,7 @@ test("trusted HTTPS Stripe Checkout URLs do not depend on an undocumented path a
   const response = await invoke(async (input, init = {}) => {
     const url = String(input);
     if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
+      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
     });
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
       const expiresAt = Number(new URLSearchParams(String(init.body)).get("expires_at"));
@@ -491,7 +514,7 @@ test("Stripe response validation emits only the fixed failure code and never rec
     const { response, messages } = await invokeWithCapturedErrors(async (input, init = {}) => {
       const url = String(input);
       if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-        state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
+        state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
       });
       if (url === "https://api.stripe.com/v1/checkout/sessions") {
         const expiresAt = Number(new URLSearchParams(String(init.body)).get("expires_at"));
@@ -516,7 +539,7 @@ test("Stripe response with a mismatched livemode is not recorded or returned", a
   const { response, messages } = await invokeWithCapturedErrors(async (input, init = {}) => {
     const url = String(input);
     if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
+      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
     });
     if (url === "https://api.stripe.com/v1/checkout/sessions") return Response.json({
       id: "cs_test_abc123", url: CHECKOUT_URL, expires_at: Number(new URLSearchParams(String(init.body)).get("expires_at")),
@@ -609,7 +632,7 @@ test("checkout record RPC failure classes are fixed and never expose response bo
     const { response, messages } = await invokeWithCapturedErrors(async (input, init = {}) => {
       const url = String(input);
       if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-        state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
+        state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: new Date().toISOString(), livemode: false,
       });
       if (url === "https://api.stripe.com/v1/checkout/sessions") {
         const expiresAt = Number(new URLSearchParams(String(init.body)).get("expires_at"));
@@ -633,7 +656,7 @@ test("a record failure retry reuses the same Stripe idempotency request and Sess
   const mockFetch = async (input, init = {}) => {
     const url = String(input);
     if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: startedAt, livemode: false,
+      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: false,
     });
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
       requestBodies.push(String(init.body));
@@ -667,7 +690,7 @@ test("a webhook payment committed before record RPC returns alreadyPaid without 
   const response = await invoke(async (input, init = {}) => {
     const url = String(input);
     if (url.includes("begin_amuhon_order_checkout_v2")) return Response.json({
-      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, currency: "JPY", attemptStartedAt: new Date(Date.now() - 1000).toISOString(), livemode: false,
+      state: "create_session", attemptId, pageCount: 24, amountYen: 1980, pricingVersion: "legacy-v1", currency: "JPY", attemptStartedAt: new Date(Date.now() - 1000).toISOString(), livemode: false,
     });
     if (url === "https://api.stripe.com/v1/checkout/sessions") {
       const expiresAt = Number(new URLSearchParams(String(init.body)).get("expires_at"));
@@ -700,7 +723,7 @@ test("status endpoint requires the order capability and returns only payment-saf
   globalThis.fetch = async (input, init) => {
     assert.match(String(input), /get_amuhon_order_checkout_status$/);
     rpcArgs = JSON.parse(String(init.body));
-    return Response.json({ orderId: ORDER_ID, status: "ready_for_payment", pageCount: 24, filesVerified: true,
+    return Response.json({ orderId: ORDER_ID, status: "ready_for_payment", pageCount: 24, pricingVersion: "legacy-v1", filesVerified: true,
       quotedAmountYen: 1980, amountYen: 1980, currency: "JPY", priceConsistent: true, canCheckout: true, checkoutState: "not_started",
       livemode: false,
       customer: { email: "must-not-escape@example.test" } });
@@ -714,6 +737,7 @@ test("status endpoint requires the order capability and returns only payment-saf
     assert.equal(rpcArgs.p_order_id, ORDER_ID);
     assert.match(rpcArgs.p_upload_token_hash, /^[a-f0-9]{64}$/);
     assert.equal(result.quotedAmountYen, 1980);
+    assert.equal(result.pricingVersion, "legacy-v1");
     assert.equal(result.livemode, false);
     assert.equal("customer" in result, false);
   } finally { globalThis.fetch = originalFetch; }

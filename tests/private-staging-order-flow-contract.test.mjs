@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { quoteOrderPrice } from "../lib/order-pricing.ts";
+import { LEGACY_ORDER_PRICE_VERSION, quoteOrderPrice } from "../lib/order-pricing.ts";
 import {
   isPrivateStagingOrderFlowWithinOwnerOnlyWindow,
   parsePrivateStagingOrderDraft,
@@ -52,11 +52,14 @@ test("private staging draft preserves all cover designs and color variants", () 
   assert.equal(parsePrivateStagingOrderDraft(payload(1, 24, {}, "unknown", "red")), null);
 });
 
-test("unsupported page counts fail closed; pages above the priced band stay unchargeable", () => {
+test("unsupported page counts fail closed while all current bands through 500 pages are priced", () => {
   for (const pages of [0, 23, 25, 501, 999]) assert.equal(parsePrivateStagingOrderDraft(payload(1, pages)), null);
   assert.equal(parsePrivateStagingOrderDraft(payload(1, 302))?.pageCount, 302);
   assert.equal(quoteOrderPrice(300)?.amountYen, 3180);
-  assert.equal(quoteOrderPrice(302), null);
+  assert.equal(quoteOrderPrice(302)?.amountYen, 3680);
+  assert.equal(quoteOrderPrice(500)?.amountYen, 4780);
+  assert.equal(quoteOrderPrice(24, LEGACY_ORDER_PRICE_VERSION)?.amountYen, 1980);
+  assert.equal(quoteOrderPrice(302, LEGACY_ORDER_PRICE_VERSION), null);
 });
 
 test("duplicate work IDs and unsupported source or legal metadata are rejected", () => {

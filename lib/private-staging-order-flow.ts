@@ -107,11 +107,11 @@ function publicDraft(row: PrivateFlowRow) {
   return { id: row.order_id, status: row.status, createdAt: row.created_at };
 }
 
-function sameOrderInputs(row: PrivateFlowRow, input: PrivateStagingOrderDraftInput, book: BookData, amountYen: number | null): boolean {
+function sameOrderInputs(row: PrivateFlowRow, input: PrivateStagingOrderDraftInput, book: BookData): boolean {
   return row.idempotency_key === input.idempotencyKey && row.book_title === input.book.title &&
     row.editor_label === input.book.editor && row.body_pdf_page_count === input.pageCount &&
     row.cover_style === input.book.coverStyle && row.cover_color === input.book.coverColor &&
-    row.amount_yen === amountYen && row.work_ids.join("\u0000") === input.book.workIds.join("\u0000") &&
+    row.work_ids.join("\u0000") === input.book.workIds.join("\u0000") &&
     stableJson(row.book_snapshot) === stableJson(book);
 }
 
@@ -213,12 +213,12 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
   if (existing.error) throw new Error("private_staging_order_flow_read_failed");
   if (existing.data) {
     const row = existing.data as PrivateFlowRow;
-    if (!sameOrderInputs(row, input, book, amountYen)) throw new Error("private_staging_idempotency_mismatch");
+    if (!sameOrderInputs(row, input, book)) throw new Error("private_staging_idempotency_mismatch");
     const latestModeration = await getPrivateDemoScopeState();
     if (selectedCandidates.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
       throw new Error("private_staging_candidate_ng");
     }
-    return { order: publicDraft(row), duplicate: true, priceStatus: amountYen === null ? "pending" : "ready" };
+    return { order: publicDraft(row), duplicate: true, priceStatus: row.amount_yen === null ? "pending" : "ready" };
   }
 
   const latestModeration = await getPrivateDemoScopeState();
@@ -246,12 +246,12 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     const raced = await db.from(TABLE).select("*").eq("idempotency_key", input.idempotencyKey).maybeSingle();
     if (!raced.data || raced.error) throw new Error("private_staging_order_flow_create_failed");
     const row = raced.data as PrivateFlowRow;
-    if (!sameOrderInputs(row, input, book, amountYen)) throw new Error("private_staging_idempotency_mismatch");
+    if (!sameOrderInputs(row, input, book)) throw new Error("private_staging_idempotency_mismatch");
     const latestModeration = await getPrivateDemoScopeState();
     if (selectedCandidates.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
       throw new Error("private_staging_candidate_ng");
     }
-    return { order: publicDraft(row), duplicate: true, priceStatus: amountYen === null ? "pending" : "ready" };
+    return { order: publicDraft(row), duplicate: true, priceStatus: row.amount_yen === null ? "pending" : "ready" };
   }
   const finalModeration = await getPrivateDemoScopeState();
   if (selectedCandidates.some((work) => isPrivateDemoWorkBlocked(work!, finalModeration))) {
