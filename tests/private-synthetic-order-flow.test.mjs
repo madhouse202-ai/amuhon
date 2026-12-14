@@ -133,6 +133,8 @@ test("paid screen serializes inbox refresh and derives the count and rows from o
   assert.match(client, /await refresh\(orderId\)/);
   assert.doesNotMatch(client, /setInterval\(/);
   assert.match(client, /messages\.length < current\.messages\.length/);
+  assert.equal((client.match(/AbortSignal\.timeout\(10_000\)/g) ?? []).length, 2);
+  assert.match(client, /timer = window\.setTimeout\(\(\) => void poll\(\), 2500\)/);
   assert.match(client, /通知受信箱：\$\{inbox\.messages\.length\}件/);
   assert.match(client, /inbox\.messages\.map\(/);
   assert.match(client, /確認中（現在表示 \$\{inbox\.messages\.length\}件）/);

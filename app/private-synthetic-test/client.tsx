@@ -54,7 +54,10 @@ export default function PrivateSyntheticTestPage() {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     try {
-      const response = await fetch(`/api/private-synthetic-order-flow/${encodeURIComponent(orderId)}`, { cache: "no-store" });
+      const response = await fetch(`/api/private-synthetic-order-flow/${encodeURIComponent(orderId)}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      });
       if (!response.ok) throw new Error("試験注文の状態を取得できません。");
       const body = await response.json() as { order?: PublicOrder };
       if (!body.order) throw new Error("試験注文の応答を確認できません。");
@@ -62,12 +65,15 @@ export default function PrivateSyntheticTestPage() {
       if (body.order.status === "paid") {
         setInbox((current) => current.phase === "loaded" ? current : { ...current, phase: "loading" });
         try {
-          const inboxResponse = await fetch("/api/private-synthetic-order-flow/inbox", { cache: "no-store" });
+          const inboxResponse = await fetch("/api/private-synthetic-order-flow/inbox", {
+            cache: "no-store",
+            signal: AbortSignal.timeout(10_000),
+          });
           if (!inboxResponse.ok) throw new Error("試験メール受信箱を取得できません。");
           const payload = await inboxResponse.json() as { messages?: CapturedMessage[] };
           const messages = payload.messages;
           if (!Array.isArray(messages)) throw new Error("試験メール受信箱の応答を確認できません。");
-          setInbox((current) => current.phase === "loaded" && messages.length < current.messages.length
+          setInbox((current) => messages.length < current.messages.length
             ? current
             : { phase: "loaded", messages });
         } catch {
