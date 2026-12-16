@@ -1,4 +1,5 @@
 import type { BookData, BookWork } from "./book";
+import type { EditorNotesV1 } from "./editor-notes.ts";
 
 export const JAPANESE_PREFECTURES = [
   "北海道", "青森県", "岩手県", "宮城県", "秋田県", "山形県", "福島県",
@@ -25,6 +26,7 @@ export type OrderBookSnapshot = {
   editor: string;
   coverStyle: BookData["coverStyle"];
   coverColor: BookData["coverColor"];
+  editorNotes?: EditorNotesV1;
   productionLayoutVersion?: BookData["productionLayoutVersion"];
   works: BookWork[];
 };

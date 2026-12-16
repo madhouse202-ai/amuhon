@@ -7,6 +7,11 @@ type FlowOrder = {
   status: string;
   title: string;
   editor: string;
+  editorNotesSummary?: {
+    introductionPageCount?: number;
+    closingHeading?: "あとがき" | "おわりに";
+    closingPageCount?: number;
+  };
   workCount: number;
   works: Array<{ id: string; title: string; author: string; cardUrl: string }>;
   pageCount: number;
@@ -61,7 +66,7 @@ export function PrivateStagingOrderFlowClient() {
             <thead><tr><th className="p-3">テスト注文</th><th className="p-3">本・作品順</th><th className="p-3">仕様</th><th className="p-3">テスト金額</th><th className="p-3">状態</th><th className="p-3">印刷データ</th></tr></thead>
             <tbody>{orders.map((order) => <tr key={order.orderId} className="border-t border-amber-200 align-top">
               <td className="p-3 font-mono text-xs">{order.orderId.slice(0, 8)}…</td>
-              <td className="p-3"><strong>{order.title}</strong><ol className="mt-2 list-inside list-decimal space-y-1">
+              <td className="p-3"><strong>{order.title}</strong>{order.editorNotesSummary && <p className="mt-1 text-xs text-stone-600">編者文 {order.editorNotesSummary.introductionPageCount !== undefined ? `はじめに ${order.editorNotesSummary.introductionPageCount}p` : ""}{order.editorNotesSummary.closingHeading ? `${order.editorNotesSummary.introductionPageCount !== undefined ? "・" : ""}${order.editorNotesSummary.closingHeading} ${order.editorNotesSummary.closingPageCount}p` : ""}</p>}<ol className="mt-2 list-inside list-decimal space-y-1">
                 {order.works.map((work) => <li key={work.id}>{work.title} — {work.author} <a className="underline" href={work.cardUrl} target="_blank" rel="noreferrer">図書カード</a></li>)}
               </ol></td>
               <td className="p-3">{order.workCount}作品・{order.pageCount}ページ<br />表紙 {order.coverColor}／{order.coverStyle}</td>

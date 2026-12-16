@@ -8,6 +8,11 @@ type AdminOrderDetail = {
   orderNumber: string;
   title: string;
   works: Array<{ title: string; author: string }>;
+  editorNotesSummary?: {
+    introductionPageCount?: number;
+    closingHeading?: "あとがき" | "おわりに";
+    closingPageCount?: number;
+  };
   pageCount: number | null;
   amountYen: number | null;
   currency: string | null;
@@ -137,6 +142,14 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
         <h2 className="font-semibold">収録作品</h2>
         <ol className="mt-3 list-decimal space-y-1 pl-5">{order.works.map((work, index) => <li key={`${work.title}-${index}`}>{work.title}{work.author ? ` — ${work.author}` : ""}</li>)}</ol>
       </section>
+      {order.editorNotesSummary && <section className="rounded border border-stone-200 bg-white p-5">
+        <h2 className="font-semibold">編者のことば</h2>
+        <p className="mt-2 text-sm text-stone-600">文章そのものはこの一覧に表示せず、印刷データで確認できます。</p>
+        <ul className="mt-2 list-disc pl-5">
+          {order.editorNotesSummary.introductionPageCount !== undefined && <li>はじめに：{order.editorNotesSummary.introductionPageCount}ページ</li>}
+          {order.editorNotesSummary.closingHeading && order.editorNotesSummary.closingPageCount !== undefined && <li>{order.editorNotesSummary.closingHeading}：{order.editorNotesSummary.closingPageCount}ページ</li>}
+        </ul>
+      </section>}
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">配送先</h2>
         <address className="mt-3 not-italic leading-7">

@@ -17,6 +17,7 @@ import { getPrivateDemoScopeState } from "./private-demo-moderation.ts";
 import { isPrivateStagingDemoEnabled, PRIVATE_STAGING_SUPABASE_ORIGIN } from "./private-staging-demo.ts";
 import { createSupabaseServiceFetch, getSupabaseServiceCredential } from "./supabase-service-credential.ts";
 import { isPrivateStagingOrderFlowWithinOwnerOnlyWindow, type PrivateStagingOrderDraftInput } from "./private-staging-order-flow-contract.ts";
+import { summarizeEditorNotes } from "./editor-notes-summary.ts";
 
 export { parsePrivateStagingOrderDraft } from "./private-staging-order-flow-contract.ts";
 export type { PrivateStagingOrderDraftInput } from "./private-staging-order-flow-contract.ts";
@@ -159,6 +160,7 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     editor: input.book.editor,
     coverStyle: input.book.coverStyle,
     coverColor: input.book.coverColor,
+    ...(input.book.editorNotes ? { editorNotes: input.book.editorNotes } : {}),
     productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,
     works: canonicalWorks,
   };
@@ -629,6 +631,7 @@ export async function listPrivateStagingOrderFlowTests() {
     editor: row.editor_label as string,
     workCount: (row.work_ids as string[]).length,
     works: ((row.book_snapshot as BookData).works ?? []).map((work) => ({ id: work.id, title: work.title, author: work.author, cardUrl: work.cardUrl })),
+    editorNotesSummary: summarizeEditorNotes((row.book_snapshot as BookData).editorNotes),
     pageCount: row.body_pdf_page_count as number,
     coverStyle: row.cover_style as CoverStyle,
     coverColor: row.cover_color as CoverColor,

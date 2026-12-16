@@ -8,12 +8,146 @@ import { CreationProgress } from "@/app/creation-progress";
 import { DraftSaveStatus } from "@/app/draft-save-status";
 import { useBookDraftAutosave } from "@/lib/use-book-draft-autosave";
 import { calculateFinishedBookLayout } from "@/lib/book-layout";
+import { editorNotesCodepointCount, parseEditorNotes, type EditorNotesV1 } from "@/lib/editor-notes";
+import type { DraftSaveState } from "@/lib/use-book-draft-autosave";
 
 type WorkContributor = { name: string; role: string; reading?: string };
 type Work = Omit<BookWork, "contributors"> & { contributors?: WorkContributor[] };
 type PageEstimate = { status: "idle" | "loading" | "ready" | "error"; pages?: number };
 type AuthorShelf = { personId: string; author: string; workCount: number; sampleTitles: string[] };
 type ListPage = { nextOffset: number; hasMore: boolean };
+
+function EditorNotesEditor({
+  notes,
+  saveState,
+  disabled,
+  onChange,
+  onValidityChange,
+}: {
+  notes?: EditorNotesV1;
+  saveState: DraftSaveState;
+  disabled: boolean;
+  onChange: (notes?: EditorNotesV1) => void;
+  onValidityChange: (valid: boolean) => void;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const [introduction, setIntroduction] = useState(notes?.introduction ?? "");
+  const [closingKind, setClosingKind] = useState<"afterword" | "ending">(notes?.closing?.kind ?? "afterword");
+  const [closingText, setClosingText] = useState(notes?.closing?.text ?? "");
+  const [validationMessage, setValidationMessage] = useState("");
+  const invalidRef = useRef(false);
+  const compositionRef = useRef({ introduction: false, closing: false });
+  const externalNotesRef = useRef(notes);
+
+  useEffect(() => {
+    if (externalNotesRef.current === notes) return;
+    externalNotesRef.current = notes;
+    invalidRef.current = false;
+    setValidationMessage("");
+    onValidityChange(true);
+    setIntroduction(notes?.introduction ?? "");
+    setClosingKind(notes?.closing?.kind ?? "afterword");
+    setClosingText(notes?.closing?.text ?? "");
+  }, [notes, onValidityChange]);
+
+  useEffect(() => {
+    if (!invalidRef.current) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [validationMessage]);
+
+  const validateAndSave = (nextIntroduction: string, nextClosingKind: "afterword" | "ending", nextClosingText: string) => {
+    const candidate = {
+      version: 1,
+      ...(nextIntroduction.length > 0 ? { introduction: nextIntroduction } : {}),
+      ...(nextClosingText.length > 0 ? { closing: { kind: nextClosingKind, text: nextClosingText } } : {}),
+    };
+    const result = parseEditorNotes(candidate);
+    if (!result.ok) {
+      const message = result.reason === "section_too_long"
+        ? "各欄は3,000文字までです。短くしてから保存してください。"
+        : result.reason === "total_too_long"
+          ? "2欄の合計は6,000文字までです。短くしてから保存してください。"
+          : "使用できない文字が含まれています。入力内容を確認してください。";
+      invalidRef.current = true;
+      setValidationMessage(message);
+      onValidityChange(false);
+      return;
+    }
+    invalidRef.current = false;
+    setValidationMessage("");
+    onValidityChange(true);
+    onChange(result.value);
+  };
+
+  const updateIntroduction = (value: string, composing = false) => {
+    setIntroduction(value);
+    if (!composing) validateAndSave(value, closingKind, closingText);
+  };
+  const updateClosingText = (value: string, composing = false) => {
+    setClosingText(value);
+    if (!composing) validateAndSave(introduction, closingKind, value);
+  };
+  const updateClosingKind = (value: "afterword" | "ending") => {
+    setClosingKind(value);
+    validateAndSave(introduction, value, closingText);
+  };
+
+  const savedMessage = saveState === "saving" ? "保存中…" : saveState === "saved" ? "ブラウザーに保存済み" :
+    saveState === "error" ? "保存できていません。入力を残したまま、保存状態を確認してください。" : "入力内容はこのブラウザーに自動保存されます。";
+  const totalCount = editorNotesCodepointCount(introduction) + editorNotesCodepointCount(closingText);
+
+  return (
+    <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
+      <summary className="cursor-pointer text-lg font-semibold">編者のことば（任意）</summary>
+      <p className="mt-2 text-sm leading-6 text-stone-600">この本を編んだ理由や、贈る人への言葉を添えられます。入力した文章は本に印刷されます。第三者の個人情報や、利用する権利のない文章を入力しないようご注意ください。</p>
+      <p className="mt-1 text-xs text-stone-500">下書きはこのブラウザー内に保存されます。同じ端末を使う人が閲覧できる場合があります。不要になった下書きは、別の本を新しく作る前に内容を消してください。</p>
+      <div className="mt-4 space-y-5">
+        <section aria-labelledby="editor-introduction-label">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label id="editor-introduction-label" htmlFor="editor-introduction" className="font-medium">はじめに</label>
+            <span className="text-xs text-stone-500">{editorNotesCodepointCount(introduction).toLocaleString("ja-JP")} / 3,000文字</span>
+          </div>
+          <textarea id="editor-introduction" value={introduction} disabled={disabled}
+            onCompositionStart={() => { compositionRef.current.introduction = true; }}
+            onCompositionEnd={(event) => { compositionRef.current.introduction = false; updateIntroduction(event.currentTarget.value); }}
+            onChange={(event) => updateIntroduction(event.target.value, compositionRef.current.introduction)} rows={5}
+            aria-describedby="editor-notes-guidance editor-notes-status" aria-invalid={Boolean(validationMessage)}
+            className="mt-2 min-h-32 w-full resize-y rounded-lg border border-stone-300 p-3 leading-7 focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-800/20"
+            placeholder="この本を編んだ理由などを書けます。" />
+          <button type="button" disabled={disabled} className="mt-2 min-h-10 rounded-lg border border-stone-300 px-3 text-sm disabled:opacity-50" onClick={() => updateIntroduction("")}>はじめにを消す</button>
+        </section>
+        <section aria-labelledby="editor-closing-label">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label id="editor-closing-label" htmlFor="editor-closing" className="font-medium">後ろに添えることば</label>
+            <span className="text-xs text-stone-500">{editorNotesCodepointCount(closingText).toLocaleString("ja-JP")} / 3,000文字</span>
+          </div>
+          <select value={closingKind} disabled={disabled} onChange={(event) => updateClosingKind(event.target.value as "afterword" | "ending")}
+            className="mt-2 min-h-11 rounded-lg border border-stone-300 bg-white px-3" aria-label="後文の見出し">
+            <option value="afterword">あとがき</option>
+            <option value="ending">おわりに</option>
+          </select>
+          <textarea id="editor-closing" value={closingText} disabled={disabled}
+            onCompositionStart={() => { compositionRef.current.closing = true; }}
+            onCompositionEnd={(event) => { compositionRef.current.closing = false; updateClosingText(event.currentTarget.value); }}
+            onChange={(event) => updateClosingText(event.target.value, compositionRef.current.closing)} rows={5}
+            aria-describedby="editor-notes-guidance editor-notes-status" aria-invalid={Boolean(validationMessage)}
+            className="mt-2 min-h-32 w-full resize-y rounded-lg border border-stone-300 p-3 leading-7 focus:border-emerald-800 focus:outline-none focus:ring-2 focus:ring-emerald-800/20"
+            placeholder="本を読み終えた人へのことばなどを書けます。" />
+          <button type="button" disabled={disabled} className="mt-2 min-h-10 rounded-lg border border-stone-300 px-3 text-sm disabled:opacity-50" onClick={() => updateClosingText("")}>後ろのことばを消す</button>
+        </section>
+      </div>
+      <p id="editor-notes-guidance" className="mt-4 text-xs text-stone-500">合計 {totalCount.toLocaleString("ja-JP")} / 6,000文字。改行も文字数に含みます。文章は横書きで入力し、本のプレビューと印刷では縦書きになります。</p>
+      <p id="editor-notes-status" aria-live="polite" className={`mt-2 text-sm ${validationMessage || saveState === "error" ? "text-red-700" : "text-stone-600"}`}>
+        {validationMessage || savedMessage}
+      </p>
+    </details>
+  );
+}
 
 function KanaIndex({
   label,
@@ -163,6 +297,7 @@ function EstimateWhenVisible({
 
 function SelectedBookPanel({
   works,
+  editorNotes,
   estimates,
   canEdit,
   onMove,
@@ -172,6 +307,7 @@ function SelectedBookPanel({
   headingId,
 }: {
   works: Work[];
+  editorNotes?: EditorNotesV1;
   estimates: Record<string, PageEstimate>;
   canEdit: boolean;
   onMove: (index: number, direction: "up" | "down") => void;
@@ -190,7 +326,7 @@ function SelectedBookPanel({
   const readyPageCounts = bodyPageCounts.filter((pageCount): pageCount is number => pageCount !== null);
   const complete = works.length > 0 && readyPageCounts.length === works.length;
   const finishedLayout = complete
-    ? calculateFinishedBookLayout(works, readyPageCounts)
+    ? calculateFinishedBookLayout(works, readyPageCounts, undefined, editorNotes)
     : null;
 
   return (
@@ -231,7 +367,7 @@ function SelectedBookPanel({
           ? `本文合計：約${finishedLayout.bodyPageCount}ページ　仕上がり予想ページ数：約${finishedLayout.totalPageCount}ページ`
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
-      <p className="mt-1 text-xs leading-5 text-stone-500">目次・作品タイトル・出典・奥付と2ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
+      <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付と2ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
       <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className="mt-4 min-h-12 w-full rounded-xl bg-stone-800 px-4 py-3 font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40">表紙を作る</button>
     </section>
   );
@@ -337,6 +473,7 @@ export default function CreatePage() {
   const [searched, setSearched] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [pageEstimates, setPageEstimates] = useState<Record<string, PageEstimate>>({});
+  const [editorNotesValid, setEditorNotesValid] = useState(true);
   const estimatedSelectedIdsRef = useRef(new Set<string>());
   const shelfWorkIdsRef = useRef<string[]>([]);
 
@@ -624,7 +761,7 @@ export default function CreatePage() {
       return;
     }
 
-    if (!flushDraft({ ...draft, works: selectedWorks })) return;
+    if (!editorNotesValid || !flushDraft()) return;
     router.push("/cover");
   };
 
@@ -699,6 +836,16 @@ export default function CreatePage() {
         <p className="mt-6 text-lg leading-8 text-stone-600">
           ここから、あなたの一冊をつくっていきます。
         </p>
+
+        <div className="mt-7 max-w-3xl">
+          <EditorNotesEditor
+            notes={draft.editorNotes}
+            saveState={saveState}
+            disabled={loadState !== "ready"}
+            onChange={(editorNotes) => updateDraft((current) => ({ ...current, editorNotes }))}
+            onValidityChange={setEditorNotesValid}
+          />
+        </div>
 
         {/* 本棚からの選書を基本にし、検索も同じ画面から使えるようにする */}
         <div className="mt-10 grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1.8fr)_minmax(18rem,1fr)]">
@@ -918,6 +1065,7 @@ export default function CreatePage() {
           <SelectedBookPanel
             headingId="selected-book-desktop-heading"
             works={selectedWorks}
+            editorNotes={draft.editorNotes}
             estimates={pageEstimates}
             canEdit={loadState === "ready"}
             onMove={moveWork}
@@ -948,6 +1096,7 @@ export default function CreatePage() {
               <SelectedBookPanel
                 headingId="selected-book-mobile-heading"
                 works={selectedWorks}
+                editorNotes={draft.editorNotes}
                 estimates={pageEstimates}
                 canEdit={loadState === "ready"}
                 onMove={moveWork}

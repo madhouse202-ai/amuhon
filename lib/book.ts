@@ -1,5 +1,6 @@
 import { parseAozoraCommercialRightsSnapshot, type AozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import { CURRENT_BODY_LAYOUT_VERSION, parseBodyLayoutVersion, type BodyLayoutVersion } from "./production.ts";
+import { parseEditorNotes, type EditorNotesV1 } from "./editor-notes.ts";
 
 export type CoverStyle = "classic" | "free" | "botanical";
 
@@ -38,6 +39,8 @@ export type BookData = {
   editor: string;
   coverStyle: CoverStyle;
   coverColor: CoverColor;
+  /** Optional author-written front/back matter; older drafts omit this field. */
+  editorNotes?: EditorNotesV1;
   /** Server-stamped for orders; absent legacy snapshots use the legacy renderer policy. */
   productionLayoutVersion?: BodyLayoutVersion;
   /** Official cover-calculator inputs for the separate spread artwork. */
@@ -50,11 +53,14 @@ export type BookData = {
 
 /** Stable snapshot key for validating that the final-page count belongs to the same book. */
 export function bookLayoutKey(book: BookData, title = book.title, editor = book.editor): string {
+  const parsedNotes = parseEditorNotes(book.editorNotes);
   return JSON.stringify({
     title,
     editor,
     productionLayoutVersion: book.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
     works: book.works.map((work) => [work.id, work.title, work.author, work.xhtmlUrl]),
+    ...(parsedNotes.ok && parsedNotes.value ? { editorNotes: parsedNotes.value } :
+      book.editorNotes !== undefined ? { editorNotes: book.editorNotes } : {}),
   });
 }
 
@@ -123,10 +129,13 @@ export function readBookDraft(): BookDraftReadResult {
   }
 
   const rawData = parsed as Partial<BookData>;
+  const parsedEditorNotes = parseEditorNotes(rawData.editorNotes);
+  if (!parsedEditorNotes.ok) return { status: "corrupt" };
   const productionLayoutVersion = parseBodyLayoutVersion(rawData.productionLayoutVersion);
   const data = {
     ...defaultBookData,
     ...rawData,
+    ...(parsedEditorNotes.value ? { editorNotes: parsedEditorNotes.value } : { editorNotes: undefined }),
     productionLayoutVersion: productionLayoutVersion ?? undefined,
   };
   if (
@@ -145,9 +154,15 @@ export function readBookDraft(): BookDraftReadResult {
 }
 
 export function saveBookData(data: BookData) {
+  const editorNotes = parseEditorNotes(data.editorNotes);
+  if (!editorNotes.ok) throw new Error("book_draft_invalid_editor_notes");
+  const canonicalData = {
+    ...data,
+    ...(editorNotes.value ? { editorNotes: editorNotes.value } : { editorNotes: undefined }),
+  };
   localStorage.setItem(
     STORAGE_KEY,
-    JSON.stringify(data)
+    JSON.stringify(canonicalData)
   );
 }
 
@@ -168,12 +183,19 @@ export function loadBookData(): BookData {
     return defaultBookData;
   }
 
+  let parsed: unknown;
   try {
-    return {
-      ...defaultBookData,
-      ...JSON.parse(saved),
-    };
+    parsed = JSON.parse(saved);
   } catch {
     return defaultBookData;
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaultBookData;
+  const raw = parsed as Record<string, unknown>;
+  const notes = parseEditorNotes(raw.editorNotes);
+  if (!notes.ok) throw new Error("book_draft_corrupt");
+  return {
+    ...defaultBookData,
+    ...raw,
+    ...(notes.value ? { editorNotes: notes.value } : { editorNotes: undefined }),
+  };
 }

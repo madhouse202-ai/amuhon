@@ -38,7 +38,8 @@
     "compare:final-typography": "node --experimental-strip-types scripts/compare-final-typography.mjs",
     "compare:final-toc": "node --experimental-strip-types scripts/compare-final-toc-layout.mjs",
     "test:final-typography": "node --experimental-strip-types --test tests/final-typography-comparison.test.mjs",
-    "test:final-toc": "node --experimental-strip-types --test tests/final-toc-comparison.test.mjs tests/book-layout.test.mjs",
+    "test:final-toc": "node --experimental-strip-types --test tests/final-toc-comparison.test.mjs tests/book-layout.test.mjs tests/editor-notes.test.mjs",
+    "test:editor-notes": "node --experimental-strip-types --test tests/editor-notes.test.mjs tests/editor-notes-migration.test.mjs tests/editor-notes-privacy-boundary.test.mjs tests/local-order-pdf-request.test.mjs tests/private-staging-order-flow-contract.test.mjs tests/pdf-renderer-worker.test.mjs tests/order-draft-route.test.mjs",
     "test:final-typography-preview": "node --experimental-strip-types --test tests/final-typography-preview.test.mjs tests/final-typography-comparison.test.mjs",
     "test:local-order-auto": "node --experimental-strip-types --test tests/local-order-pdf-request.test.mjs tests/order-auto-generation.local.test.mjs"
   },

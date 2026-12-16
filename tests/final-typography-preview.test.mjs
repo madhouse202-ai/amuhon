@@ -112,7 +112,7 @@ test("empty text is excluded, but a missing report for inspected glyph text rema
   assert.equal(hasNotoInspectionGlyphText(" \u200b\ufeff\n"), false);
   assert.equal(hasNotoInspectionGlyphText("出典一覧"), true);
   assert.deepEqual(LOCAL_FINAL_PDF_NOTO_INSPECTION_KINDS, [
-    "column", "body-cell", "ruby", "title", "toc", "colophon", "page-number", "sources",
+    "column", "body-cell", "ruby", "title", "toc", "colophon", "page-number", "sources", "editor-note-heading",
   ]);
 
   const renderer = await readFile(new URL("../lib/local-final-pdf.ts", import.meta.url), "utf8");
@@ -361,6 +361,7 @@ test("buyer final screen omits developer typography controls while internal rend
   assert.match(page, /bodyTypography === "noto-serif-jp" \? '\"Noto Serif JP\", serif' : "serif"/);
   assert.match(page, /function printFontFamily\(bodyTypography: FinalBodyTypography\)/);
   assert.match(page, /className="print-title-page__content"[\s\S]*?<div\s+data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "title"/);
+  assert.match(page, /data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "editor-note-heading" : undefined\}/);
   assert.match(page, /<span data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "toc" : undefined\}>[\s\S]*?\{work\.title\}/);
   assert.match(page, /<span\s+data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "page-number" : undefined\}[\s\S]*?\{pageNumber\}/);
   assert.match(page, /className="print-colophon-page__content"[\s\S]*?<div data-noto-inspection-kind=\{bodyTypography === "noto-serif-jp" \? "colophon" : undefined\}>/);

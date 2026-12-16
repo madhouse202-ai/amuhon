@@ -6,6 +6,7 @@ import {
   parseBodyLayoutVersion,
 } from "./production.ts";
 import { parseFinalPreviewWorkTexts, type FinalPreviewWorkText } from "./final-work-text-snapshot.ts";
+import { parseEditorNotes } from "./editor-notes.ts";
 
 const MAX_WORKS = 100;
 const MAX_URL_LENGTH = 2048;
@@ -47,6 +48,8 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
   const title = boundedText(source.title, 200);
   const editor = boundedText(source.editor, 100);
   const productionLayoutVersion = parseBodyLayoutVersion(source.productionLayoutVersion);
+  const editorNotes = parseEditorNotes(source.editorNotes);
+  if (!editorNotes.ok) return null;
   if (!title || !editor ||
       (source.coverStyle !== "classic" && source.coverStyle !== "free" && source.coverStyle !== "botanical") ||
       (source.coverColor !== "red" && source.coverColor !== "blue" && source.coverColor !== "green") ||
@@ -110,6 +113,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
     editor,
     coverStyle: source.coverStyle,
     coverColor: source.coverColor,
+    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}),
     productionLayoutVersion: productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
     works,
   };

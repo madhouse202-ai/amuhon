@@ -11,6 +11,7 @@ import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot } from 
 import { isLegacyBuyerAssetFlowEnabled } from "../../../lib/order-production-gate.ts";
 import { isCurrentAozoraRightsPolicyReady } from "../../../lib/aozora-rights-policy.ts";
 import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
+import { parseEditorNotes } from "../../../lib/editor-notes.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -76,6 +77,8 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
   const title = boundedString(raw.title, 200);
   const editor = boundedString(raw.editor, 100);
   if (!title || !editor) return null;
+  const editorNotes = parseEditorNotes(raw.editorNotes);
+  if (!editorNotes.ok) return null;
 
   const workIds: string[] = [];
   const seenIds = new Set<string>();
@@ -91,7 +94,10 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
     workIds.push(id);
   }
 
-  return { title, editor, coverStyle: raw.coverStyle, coverColor: raw.coverColor, workIds };
+  return {
+    title, editor, coverStyle: raw.coverStyle, coverColor: raw.coverColor,
+    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds,
+  };
 }
 
 function safePageCount(value: unknown): number | null | undefined {
@@ -226,6 +232,7 @@ export async function POST(request: Request) {
         editor: bookSelection.editor,
         coverStyle: bookSelection.coverStyle,
         coverColor: bookSelection.coverColor,
+        ...(bookSelection.editorNotes ? { editorNotes: bookSelection.editorNotes } : {}),
         // Server-stamped layout version; the browser cannot choose the order format.
         productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,
         works: approvedWorks,

@@ -52,6 +52,17 @@ test("private staging draft preserves all cover designs and color variants", () 
   assert.equal(parsePrivateStagingOrderDraft(payload(1, 24, {}, "unknown", "red")), null);
 });
 
+test("private staging draft preserves normalized editor notes and rejects malformed note snapshots", () => {
+  const input = payload(1, 24);
+  input.book.editorNotes = { version: 1, introduction: "前文\r\n二行目", closing: { kind: "ending", text: "結び" } };
+  const parsed = parsePrivateStagingOrderDraft(input);
+  assert.deepEqual(parsed?.book.editorNotes, {
+    version: 1, introduction: "前文\n二行目", closing: { kind: "ending", text: "結び" },
+  });
+  input.book.editorNotes = { version: 1, introduction: "前文", unexpected: true };
+  assert.equal(parsePrivateStagingOrderDraft(input), null);
+});
+
 test("unsupported page counts fail closed while all current bands through 500 pages are priced", () => {
   for (const pages of [0, 23, 25, 501, 999]) assert.equal(parsePrivateStagingOrderDraft(payload(1, pages)), null);
   assert.equal(parsePrivateStagingOrderDraft(payload(1, 302))?.pageCount, 302);

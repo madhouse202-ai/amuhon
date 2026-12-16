@@ -155,10 +155,10 @@ test("comparison runner keeps the experiment outside production TOC/PDF files an
   assert.match(script, /verticalStressMetrics/);
   assert.match(script, /numberTextCombine, "all"/);
   assert.match(script, /titleColumnsOverflow, false/);
-  assert.match(tocPage, /const layoutVersion = data\.productionLayoutVersion \?\? CURRENT_BODY_LAYOUT_VERSION;\s+const finishedLayout = calculateFinishedBookLayout\(works, workPageData\.map\(\(item\) => item\.pages\.length\), layoutVersion\)/);
+  assert.match(tocPage, /const layoutVersion = data\.productionLayoutVersion \?\? CURRENT_BODY_LAYOUT_VERSION;\s+const finishedLayout = calculateFinishedBookLayout\(works, workPageData\.map\(\(item\) => item\.pages\.length\), layoutVersion, data\.editorNotes\)/);
   assert.match(tocPage, /submissionPageCount !== finishedLayout\.totalPageCount/);
   assert.match(tocPage, /SOURCE_WORKS_PER_PAGE/);
-  assert.match(createPage, /calculateFinishedBookLayout\(works, readyPageCounts\)/);
+  assert.match(createPage, /calculateFinishedBookLayout\(works, readyPageCounts, undefined, editorNotes\)/);
   assert.match(createPage, /仕上がり予想ページ数：約\$\{finishedLayout\.totalPageCount\}ページ/);
   assert.match(createPage, /本文・仕上がりページ数を確認中/);
   assert.match(createPage, /estimate\?\.status === "ready" && typeof estimate\.pages === "number" && Number\.isInteger\(estimate\.pages\)/);

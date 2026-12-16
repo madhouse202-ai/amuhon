@@ -107,6 +107,17 @@ test("render job preserves the botanical cover option for print asset generation
   assert.equal(parsed?.book.coverColor, "green");
 });
 
+test("PDF render job retains the fixed editor-note snapshot and rejects an unsupported note version", () => {
+  const noteJob = structuredClone(validJob);
+  noteJob.book.productionLayoutVersion = "a6-perfect-binding-2-v2";
+  noteJob.book.editorNotes = { version: 1, introduction: "固定された前文", closing: { kind: "afterword", text: "固定された後文" } };
+  const parsed = parsePdfRenderJob(noteJob);
+  assert.deepEqual(parsed?.book.editorNotes, noteJob.book.editorNotes);
+
+  noteJob.book.editorNotes = { version: 7, introduction: "unsupported" };
+  assert.equal(parsePdfRenderJob(noteJob), null);
+});
+
 test("render job rejects arbitrary render targets, mismatched text, unknown fields, and invalid job ids", () => {
   for (const mutation of [
     (input) => { input.renderUrl = "https://example.com"; },

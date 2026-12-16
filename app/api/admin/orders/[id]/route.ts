@@ -1,6 +1,7 @@
 import { isUuid } from "../../../../../lib/admin-authorization.ts";
 import { adminAuthFailureResponse, requireAdmin } from "../../../../../lib/admin-auth.ts";
 import { createAdminServiceClient } from "../../../../../lib/admin-data.ts";
+import { summarizeEditorNotes } from "../../../../../lib/editor-notes-summary.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -147,8 +148,20 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     } catch {
       // Missing additive fulfillment migration is represented as unavailable and fail-closed.
     }
-    const canDownloadAssets = (data as Record<string, unknown>).canDownloadAssets === true && productionReadiness.assetsReady === true;
-    return Response.json({ order: { ...(data as Record<string, unknown>), canDownloadAssets, pdfRenderJob, paidNotification, customerNotifications, productionReadiness, fulfillmentAudit } }, { headers: { "Cache-Control": "no-store, private" } });
+    const rawOrder = data as Record<string, unknown>;
+    const { editorNotes: privateEditorNotes, ...safeOrder } = rawOrder;
+    const editorNotesSummary = summarizeEditorNotes(privateEditorNotes);
+    const canDownloadAssets = rawOrder.canDownloadAssets === true && productionReadiness.assetsReady === true;
+    return Response.json({ order: {
+      ...safeOrder,
+      ...(editorNotesSummary ? { editorNotesSummary } : {}),
+      canDownloadAssets,
+      pdfRenderJob,
+      paidNotification,
+      customerNotifications,
+      productionReadiness,
+      fulfillmentAudit,
+    } }, { headers: { "Cache-Control": "no-store, private" } });
   } catch {
     return Response.json({ error: "注文詳細を取得できませんでした。" }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }

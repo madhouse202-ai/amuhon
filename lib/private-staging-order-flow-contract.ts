@@ -1,5 +1,6 @@
 import type { CoverColor, CoverStyle } from "./book.ts";
 import { CURRENT_BODY_LAYOUT_VERSION, isSubmissionPageCount } from "./production.ts";
+import { parseEditorNotes, type EditorNotesV1 } from "./editor-notes.ts";
 
 const PRIVATE_TEST_CUTOFF = "2026-12-25";
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -36,6 +37,7 @@ export type PrivateStagingOrderDraftInput = {
     editor: string;
     coverStyle: CoverStyle;
     coverColor: CoverColor;
+    editorNotes?: EditorNotesV1;
     workIds: string[];
     clientWorks: Array<{ id: string; title: string; author: string; cardUrl: string; textUrl: string; xhtmlUrl: string }>;
   };
@@ -47,9 +49,11 @@ export function parsePrivateStagingOrderDraft(value: unknown): PrivateStagingOrd
   if (!record(value) || Object.keys(value).some((key) => !["idempotencyKey", "book", "declaredBodyPdfPageCount"].includes(key)) ||
       typeof value.idempotencyKey !== "string" || !UUID_V4.test(value.idempotencyKey) || !record(value.book)) return null;
   const rawBook = value.book;
-  if (Object.keys(rawBook).some((key) => !["title", "editor", "coverStyle", "coverColor", "productionLayoutVersion", "works"].includes(key)) ||
+  if (Object.keys(rawBook).some((key) => !["title", "editor", "coverStyle", "coverColor", "productionLayoutVersion", "works", "editorNotes"].includes(key)) ||
       rawBook.productionLayoutVersion !== undefined && rawBook.productionLayoutVersion !== CURRENT_BODY_LAYOUT_VERSION ||
       !Array.isArray(rawBook.works) || rawBook.works.length < 1 || rawBook.works.length > 10) return null;
+  const editorNotes = parseEditorNotes(rawBook.editorNotes);
+  if (!editorNotes.ok) return null;
   const title = boundedString(rawBook.title, 200);
   const editor = boundedString(rawBook.editor, 100);
   if (!title || !editor || (rawBook.coverStyle !== "classic" && rawBook.coverStyle !== "free" && rawBook.coverStyle !== "botanical") ||
@@ -74,7 +78,10 @@ export function parsePrivateStagingOrderDraft(value: unknown): PrivateStagingOrd
   }
   return {
     idempotencyKey: value.idempotencyKey,
-    book: { title, editor, coverStyle: rawBook.coverStyle, coverColor: rawBook.coverColor, workIds, clientWorks },
+    book: {
+      title, editor, coverStyle: rawBook.coverStyle, coverColor: rawBook.coverColor,
+      ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds, clientWorks,
+    },
     pageCount: pageCount as number,
   };
 }

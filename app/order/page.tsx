@@ -99,6 +99,7 @@ function OrderFlowSteps({ currentStep, privateTest = false }: { currentStep: 1 |
 export default function OrderPage() {
   const router = useRouter();
   const [book, setBook] = useState<BookData | null>(null);
+  const [draftReadError, setDraftReadError] = useState(false);
   const [privateStagingTestMode, setPrivateStagingTestMode] = useState(false);
   const [customer, setCustomer] = useState<OrderCustomer>(emptyCustomer);
   const [fieldErrors, setFieldErrors] = useState<OrderFieldErrors>({});
@@ -198,9 +199,16 @@ export default function OrderPage() {
   }
 
   useEffect(() => {
-    const currentBook = loadBookData();
+    let currentBook: BookData;
+    try {
+      currentBook = loadBookData();
+    } catch {
+      // Never place a damaged optional-text snapshot into an order request.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setDraftReadError(true);
+      return;
+    }
     // Browser storage is read after mount; delivery information is never persisted there.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setBook(currentBook);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
     setPrivateStagingTestMode(process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && loopback);
@@ -587,6 +595,7 @@ export default function OrderPage() {
               editor: book.editor,
               coverStyle: book.coverStyle,
               coverColor: book.coverColor,
+              ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
               productionLayoutVersion: book.productionLayoutVersion,
               works: book.works.map(({ id, title, author, cardUrl, textUrl, xhtmlUrl }) => ({ id, title, author, cardUrl, textUrl, xhtmlUrl })),
             },
@@ -599,6 +608,7 @@ export default function OrderPage() {
               editor: book.editor,
               coverStyle: book.coverStyle,
               coverColor: book.coverColor,
+              ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
               works: book.works,
             },
             declaredBodyPdfPageCount: declaredPageCount,
@@ -641,6 +651,9 @@ export default function OrderPage() {
   }
 
   if (!book) {
+    if (draftReadError) {
+      return <main className="mx-auto max-w-3xl px-6 py-12"><h1 className="text-2xl font-bold">下書きを確認できません</h1><p className="mt-4 leading-7">保存された文章の形式を読み取れません。元の下書きは変更していません。内容を復旧するまで注文は開始できません。</p></main>;
+    }
     return <main className="mx-auto max-w-3xl px-6 py-12"><p>本の情報を読み込んでいます……</p></main>;
   }
 
@@ -820,6 +833,13 @@ export default function OrderPage() {
         <ol className="mt-2 space-y-1 text-sm text-stone-700">
           {book.works.map((work, index) => <li className="break-words" key={`${work.id}-${index}`}><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {work.author || "作者情報なし"}</li>)}
         </ol>
+        {book.editorNotes ? (
+          <section className="mt-4 rounded-lg border border-stone-200 bg-white p-4" aria-labelledby="order-editor-notes-heading">
+            <h3 id="order-editor-notes-heading" className="font-semibold">編者のことば（印刷内容を確認）</h3>
+            {book.editorNotes.introduction ? <div className="mt-3"><p className="text-sm font-medium">はじめに</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.introduction}</p></div> : null}
+            {book.editorNotes.closing ? <div className="mt-3"><p className="text-sm font-medium">{book.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"}</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.closing.text}</p></div> : null}
+          </section>
+        ) : null}
         <p className="mt-4 font-semibold" aria-live="polite">価格：{priceLabel}</p>
       <p className="mt-2 break-words text-sm text-stone-600">
           {declaredPageCount

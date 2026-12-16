@@ -277,10 +277,12 @@ function TitlePage({
 function TableOfContents({
   works,
   entries,
+  editorNotes,
   bodyTypography,
 }: {
   works: WorkText[];
   entries: TocEntry[];
+  editorNotes?: BookData["editorNotes"];
   bodyTypography: FinalBodyTypography;
 }) {
   return (
@@ -313,11 +315,15 @@ function TableOfContents({
             flexShrink: 0,
           }}
         >
-          {entries.map(({ workIndex, pageNumber }) => {
-            const work = works[workIndex];
+          {entries.map((entry) => {
+            const kind = entry.kind ?? "work";
+            const work = kind === "work" && entry.workIndex !== undefined ? works[entry.workIndex] : undefined;
+            const title = kind === "introduction" ? "はじめに"
+              : kind === "closing" ? editorNotes?.closing?.kind === "ending" ? "おわりに" : "あとがき"
+                : work?.title ?? "作品";
             return (
               <div
-                key={work.id}
+                key={kind === "work" ? work?.id ?? `work-${entry.workIndex}` : kind}
                 style={{
                   writingMode: "vertical-rl",
                   textOrientation: "upright",
@@ -330,8 +336,8 @@ function TableOfContents({
                 }}
               >
                 <span data-noto-inspection-kind={bodyTypography === "noto-serif-jp" ? "toc" : undefined}>
-                  {work.title}
-                  {work.author?.trim() ? `　${work.author.trim()}` : ""}
+                  {title}
+                  {work?.author?.trim() ? `　${work.author.trim()}` : ""}
                   {"　"}
                 </span>
                 <span
@@ -344,7 +350,7 @@ function TableOfContents({
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {pageNumber}
+                  {entry.pageNumber}
                 </span>
               </div>
             );
@@ -362,11 +368,14 @@ function BodyPage({
   columns,
   pageNumber,
   bodyTypography,
+  heading,
 }: {
   columns: LayoutUnit[][];
   pageNumber: number;
   bodyTypography: FinalBodyTypography;
+  heading?: string;
 }) {
+  const bodyColumnCapacity = COLUMNS_PER_PAGE - (heading ? 1 : 0);
   const paddedColumns: Array<
     LayoutUnit[] | null
   > = [
@@ -374,7 +383,7 @@ function BodyPage({
     ...Array(
       Math.max(
         0,
-        COLUMNS_PER_PAGE -
+        bodyColumnCapacity -
           columns.length,
       ),
     ).fill(null),
@@ -408,6 +417,30 @@ function BodyPage({
           overflow: "visible",
         }}
       >
+        {heading ? (
+          <div
+            lang="ja"
+            data-noto-inspection-kind={bodyTypography === "noto-serif-jp" ? "editor-note-heading" : undefined}
+            style={{
+              width: COLUMN_WIDTH,
+              height: BODY_COLUMN_HEIGHT,
+              flex: `0 0 ${COLUMN_WIDTH}`,
+              boxSizing: "border-box",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              writingMode: "vertical-rl",
+              textOrientation: "mixed",
+              fontFamily: printHeadingFontFamily(bodyTypography),
+              fontSize: "12pt",
+              lineHeight: 1.8,
+              fontWeight: 400,
+              letterSpacing: "0.04em",
+            }}
+          >
+            {heading}
+          </div>
+        ) : null}
         {paddedColumns.map(
           (
             column,
@@ -710,7 +743,16 @@ export default function FinalPage() {
   useEffect(() => {
     let active = true;
     const initializeFinalPage = async () => {
-      const book = loadBookData();
+      let book: BookData;
+      try {
+        book = loadBookData();
+      } catch {
+        if (active) {
+          setError("保存された本の内容を安全に読み取れません。下書きは書き換えていません。");
+          setLoading(false);
+        }
+        return;
+      }
       setData(book);
 
       const allowRendererSnapshot = process.env.NODE_ENV === "development" || isIsolatedPdfRenderer();
@@ -918,7 +960,7 @@ export default function FinalPage() {
     });
 
   const layoutVersion = data.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
-  const finishedLayout = calculateFinishedBookLayout(works, workPageData.map((item) => item.pages.length), layoutVersion);
+  const finishedLayout = calculateFinishedBookLayout(works, workPageData.map((item) => item.pages.length), layoutVersion, data.editorNotes);
   if (!finishedLayout) {
     throw new Error("Finished book page layout could not be calculated.");
   }
@@ -937,9 +979,24 @@ export default function FinalPage() {
         key={`toc-${tocPageIndex}`}
         works={works}
         entries={tocLayout.pages[tocPageIndex]}
+        editorNotes={data.editorNotes}
         bodyTypography={bodyTypography}
       />,
     );
+  }
+
+  if (data.editorNotes?.introduction) {
+    finishedLayout.introductionPages.forEach((columns, pageIndex) => {
+      bodyPages.push(
+        <BodyPage
+          key={`editor-introduction-${pageIndex}`}
+          columns={columns}
+          pageNumber={finishedLayout.introductionPageNumber! + pageIndex}
+          heading={pageIndex === 0 ? "はじめに" : undefined}
+          bodyTypography={bodyTypography}
+        />,
+      );
+    });
   }
 
   /*
@@ -1008,6 +1065,21 @@ export default function FinalPage() {
         />,
       );
     }
+  }
+
+  if (data.editorNotes?.closing) {
+    const heading = data.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき";
+    finishedLayout.closingPages.forEach((columns, pageIndex) => {
+      bodyPages.push(
+        <BodyPage
+          key={`editor-closing-${pageIndex}`}
+          columns={columns}
+          pageNumber={finishedLayout.closingPageNumber! + pageIndex}
+          heading={pageIndex === 0 ? heading : undefined}
+          bodyTypography={bodyTypography}
+        />,
+      );
+    });
   }
 
   /*
@@ -1121,7 +1193,7 @@ export default function FinalPage() {
                   <div className="mt-4 rounded-lg bg-white p-3 text-sm">
                     <p className="text-stone-500">仕上がりページ数</p>
                     <p className="mt-1 text-lg font-bold">{submissionPageCount}ページ</p>
-                    <p className="mt-1 text-xs leading-5 text-stone-500">目次や作品タイトルなどを含む、実際の組版結果です。</p>
+                    <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付を含む、実際の組版結果です。</p>
                   </div>
                 </div>
                   <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white p-3 sm:w-64 sm:flex-col sm:items-start">
@@ -1154,6 +1226,13 @@ export default function FinalPage() {
                   ))}
                 </ol>
               </div>
+              {data.editorNotes ? (
+                <section className="mt-4 border-t border-stone-200 pt-3" aria-labelledby="final-editor-notes-heading">
+                  <h3 id="final-editor-notes-heading" className="font-semibold">編者のことば（印刷内容）</h3>
+                  {data.editorNotes.introduction ? <div className="mt-2"><p className="font-medium">はじめに · {finishedLayout.introductionPages.length}ページ</p><p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm">{data.editorNotes.introduction}</p></div> : null}
+                  {data.editorNotes.closing ? <div className="mt-3"><p className="font-medium">{data.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"} · {finishedLayout.closingPages.length}ページ</p><p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm">{data.editorNotes.closing.text}</p></div> : null}
+                </section>
+              ) : null}
             </section>
           )}
           {canPrint && (

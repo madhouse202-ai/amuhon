@@ -70,9 +70,9 @@ export type LocalFinalPdfNotoDiagnosticCounts = {
 };
 
 export type LocalFinalPdfNotoCategory = "kanji" | "hiragana" | "katakana" | "punctuation" | "other";
-export type LocalFinalPdfNotoInspectionKind = "column" | "body-cell" | "ruby" | "title" | "toc" | "colophon" | "page-number" | "sources";
+export type LocalFinalPdfNotoInspectionKind = "column" | "body-cell" | "ruby" | "title" | "toc" | "colophon" | "page-number" | "sources" | "editor-note-heading";
 export const LOCAL_FINAL_PDF_NOTO_INSPECTION_KINDS: readonly LocalFinalPdfNotoInspectionKind[] = [
-  "column", "body-cell", "ruby", "title", "toc", "colophon", "page-number", "sources",
+  "column", "body-cell", "ruby", "title", "toc", "colophon", "page-number", "sources", "editor-note-heading",
 ];
 
 export function hasNotoInspectionGlyphText(value: string): boolean {

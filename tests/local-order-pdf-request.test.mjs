@@ -40,6 +40,24 @@ test("renderer request preserves the botanical design and selected color", () =>
   assert.equal(parsed?.book.coverColor, "blue");
 });
 
+test("renderer request preserves canonical editor notes and rejects invalid or unknown note data", () => {
+  const parsed = parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, editorNotes: { version: 1, introduction: "前文\r\n2行目", closing: { kind: "afterword", text: "後文" } } },
+  });
+  assert.deepEqual(parsed?.book.editorNotes, {
+    version: 1, introduction: "前文\n2行目", closing: { kind: "afterword", text: "後文" },
+  });
+  assert.equal(parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, editorNotes: { version: 2, introduction: "unknown" } },
+  }), null);
+  assert.equal(parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, editorNotes: { version: 1, introduction: "ok", extra: "rejected" } },
+  }), null);
+});
+
 test("renderer request validates explicit current and legacy layout versions independently", () => {
   const current = parseLocalOrderPdfRequest({
     ...validInput,

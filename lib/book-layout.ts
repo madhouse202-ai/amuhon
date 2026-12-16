@@ -3,6 +3,7 @@ import {
   padPerfectBindingBodyPageCount,
   type BodyLayoutVersion,
 } from "./production.ts";
+import { parseEditorNotes, type EditorNotesV1 } from "./editor-notes.ts";
 
 export const CHARS_PER_COLUMN = 40;
 export const COLUMNS_PER_PAGE = 16;
@@ -16,7 +17,13 @@ export type LayoutUnit = {
 };
 
 export type TocWork = { id: string; title: string; author?: string };
-export type TocEntry = { workIndex: number; pageNumber: number };
+export type TocEntry = {
+  /** Existing index slot; -1 is reserved for tagged editor-written sections. */
+  workIndex: number;
+  /** Omitted on legacy work-only entries to keep their serialized layout stable. */
+  kind?: "introduction" | "work" | "closing";
+  pageNumber: number;
+};
 
 const TOC_FONT_SIZE_PT = 8.5;
 const TOC_LINE_HEIGHT = 1.6;
@@ -144,6 +151,35 @@ function splitParagraphIntoColumns(units: LayoutUnit[]): LayoutUnit[][] {
   return columns;
 }
 
+/** Plain-text pagination for user-authored notes. A literal LF starts a new vertical paragraph. */
+export function splitEditorNoteIntoPages(text: string, heading: string): LayoutUnit[][][] {
+  const normalized = text.replace(/\r\n?/gu, "\n");
+  const columns: LayoutUnit[][] = [];
+  for (const paragraph of normalized.split("\n")) {
+    if (paragraph.length === 0) {
+      columns.push([]);
+      continue;
+    }
+    const startsWithOpeningQuote = paragraph.startsWith("「") || paragraph.startsWith("『");
+    const units = [
+      ...(!startsWithOpeningQuote ? [{ type: "text" as const, text: "　" }] : []),
+      ...plainTextUnits(paragraph),
+    ];
+    columns.push(...splitParagraphIntoColumns(units));
+  }
+
+  const pages: LayoutUnit[][][] = [];
+  const firstPageColumns = columns.slice(0, COLUMNS_PER_PAGE - 1);
+  pages.push(firstPageColumns);
+  for (let start = COLUMNS_PER_PAGE - 1; start < columns.length; start += COLUMNS_PER_PAGE) {
+    pages.push(columns.slice(start, start + COLUMNS_PER_PAGE));
+  }
+  if (pages.length === 0) pages.push([]);
+  // The heading occupies a fixed column on page one and is rendered separately.
+  void heading;
+  return pages;
+}
+
 export function splitTextIntoColumns(text: string, enableRuby = BODY_RUBY_ENABLED): LayoutUnit[][] {
   const units: LayoutUnit[] = [];
   const paragraphs = text
@@ -175,12 +211,16 @@ export function estimateBodyPageCount(text: string): number {
   return splitTextIntoPages(text).length;
 }
 
-function estimateTocColumns(work: TocWork, pageNumber: number): number {
-  const authorPart = work.author?.trim() ? `${work.author.trim()}　` : "";
-  const entryLength = Array.from(`${work.title}　${authorPart}${pageNumber}`).length;
+function estimateTocColumnsForLabel(title: string, author: string | undefined, pageNumber: number): number {
+  const authorPart = author?.trim() ? `${author.trim()}　` : "";
+  const entryLength = Array.from(`${title}　${authorPart}${pageNumber}`).length;
   const lineHeightMm = TOC_FONT_SIZE_PT * 25.4 / 72 * TOC_LINE_HEIGHT;
   const charsPerColumn = Math.max(1, Math.floor(TOC_CONTENT_HEIGHT_MM / lineHeightMm));
   return Math.max(1, Math.ceil(entryLength / charsPerColumn));
+}
+
+function estimateTocColumns(work: TocWork, pageNumber: number): number {
+  return estimateTocColumnsForLabel(work.title, work.author, pageNumber);
 }
 
 export function paginateTocEntries(works: TocWork[], pageNumbers: number[]): TocEntry[][] {
@@ -235,15 +275,109 @@ export function calculateTocLayout(works: TocWork[], workPageCounts: number[]) {
   return { pages, pageNumbers, colophonPageNumber };
 }
 
+type TocRow = { entry: TocEntry; title: string; author?: string };
+
+function paginateTocRows(rows: TocRow[]): TocEntry[][] {
+  const pages: TocEntry[][] = [];
+  let current: TocEntry[] = [];
+  let usedWidthMm = 0;
+  for (const row of rows) {
+    const columns = estimateTocColumnsForLabel(row.title, row.author, row.entry.pageNumber);
+    const entryWidthMm = columns * TOC_COLUMN_WIDTH_MM;
+    const neededWidthMm = entryWidthMm + (current.length > 0 ? TOC_ENTRY_GAP_MM : 0);
+    if (current.length > 0 && usedWidthMm + neededWidthMm > TOC_CONTENT_WIDTH_MM) {
+      pages.push(current);
+      current = [];
+      usedWidthMm = 0;
+    }
+    if (current.length > 0) usedWidthMm += TOC_ENTRY_GAP_MM;
+    usedWidthMm += entryWidthMm;
+    current.push(row.entry);
+  }
+  if (current.length > 0) pages.push(current);
+  return pages.length ? pages : [[]];
+}
+
+type FinishedTocLayout = {
+  pages: TocEntry[][];
+  pageNumbers: number[];
+  colophonPageNumber: number;
+  firstSourcePageNumber?: number;
+  introductionPageNumber?: number;
+  closingPageNumber?: number;
+};
+
+function calculateFinishedTocLayout(
+  works: TocWork[],
+  workPageCounts: number[],
+  sourcePageCount: number,
+  introductionPageCount: number,
+  hasIntroduction: boolean,
+  closingPageCount: number,
+  hasClosing: boolean,
+  closingTitle: string,
+): FinishedTocLayout | null {
+  let tocPageCount = 1;
+  const seenCounts = new Set<number>();
+  for (let iteration = 0; iteration <= works.length + 3; iteration += 1) {
+    if (seenCounts.has(tocPageCount)) return null;
+    seenCounts.add(tocPageCount);
+
+    let nextPage = 2 + tocPageCount;
+    const introductionPageNumber = hasIntroduction ? nextPage : undefined;
+    if (hasIntroduction) nextPage += introductionPageCount;
+    const pageNumbers = workPageCounts.map((pageCount) => {
+      const start = nextPage;
+      nextPage += 1 + pageCount;
+      return start;
+    });
+    const closingPageNumber = hasClosing ? nextPage : undefined;
+    if (hasClosing) nextPage += closingPageCount;
+    const firstSourcePageNumber = nextPage;
+    const colophonPageNumber = firstSourcePageNumber + sourcePageCount;
+
+    const rows: TocRow[] = [];
+    if (introductionPageNumber !== undefined) {
+      rows.push({ entry: { kind: "introduction", workIndex: -1, pageNumber: introductionPageNumber }, title: "はじめに" });
+    }
+    works.forEach((work, workIndex) => rows.push({
+      entry: { kind: "work", workIndex, pageNumber: pageNumbers[workIndex] ?? 0 },
+      title: work.title,
+      author: work.author,
+    }));
+    if (closingPageNumber !== undefined) {
+      rows.push({ entry: { kind: "closing", workIndex: -1, pageNumber: closingPageNumber }, title: closingTitle });
+    }
+
+    const pages = paginateTocRows(rows);
+    if (pages.length === tocPageCount) {
+      return {
+        pages,
+        pageNumbers,
+        introductionPageNumber,
+        closingPageNumber,
+        firstSourcePageNumber,
+        colophonPageNumber,
+      };
+    }
+    tocPageCount = pages.length;
+  }
+  return null;
+}
+
 export type FinishedBookLayout = {
   bodyPageCount: number;
-  tocLayout: ReturnType<typeof calculateTocLayout>;
+  tocLayout: FinishedTocLayout;
   sourcePageCount: number;
   firstSourcePageNumber: number;
   colophonPageNumber: number;
   unpaddedPageCount: number;
   paddingPageCount: number;
   totalPageCount: number;
+  introductionPages: LayoutUnit[][][];
+  closingPages: LayoutUnit[][][];
+  introductionPageNumber?: number;
+  closingPageNumber?: number;
 };
 
 /**
@@ -255,6 +389,7 @@ export function calculateFinishedBookLayout(
   works: TocWork[],
   workPageCounts: number[],
   layoutVersion: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
+  rawEditorNotes?: EditorNotesV1,
 ): FinishedBookLayout | null {
   if (
     works.length === 0 ||
@@ -264,14 +399,40 @@ export function calculateFinishedBookLayout(
     return null;
   }
 
-  const tocLayout = calculateTocLayout(works, workPageCounts);
+  const parsedNotes = parseEditorNotes(rawEditorNotes);
+  if (!parsedNotes.ok) return null;
+  const editorNotes = parsedNotes.value;
+  const introductionPages = editorNotes?.introduction
+    ? splitEditorNoteIntoPages(editorNotes.introduction, "はじめに")
+    : [];
+  const closingHeading = editorNotes?.closing?.kind === "ending" ? "おわりに" : "あとがき";
+  const closingPages = editorNotes?.closing
+    ? splitEditorNoteIntoPages(editorNotes.closing.text, closingHeading)
+    : [];
   const bodyPageCount = workPageCounts.reduce((sum, count) => sum + count, 0);
   const sourcePageCount = Math.ceil(works.length / SOURCE_WORKS_PER_PAGE);
+  const hasEditorSections = introductionPages.length > 0 || closingPages.length > 0;
+  const calculatedTocLayout = hasEditorSections
+    ? calculateFinishedTocLayout(
+      works, workPageCounts, sourcePageCount, introductionPages.length,
+      introductionPages.length > 0, closingPages.length, closingPages.length > 0, closingHeading,
+    )
+    : calculateTocLayout(works, workPageCounts);
+  if (!calculatedTocLayout) return null;
+  const tocLayout: FinishedTocLayout = calculatedTocLayout;
+  const firstSourcePageNumber = hasEditorSections
+    ? tocLayout.firstSourcePageNumber!
+    : tocLayout.colophonPageNumber;
+  const colophonPageNumber = hasEditorSections
+    ? tocLayout.colophonPageNumber
+    : tocLayout.colophonPageNumber + sourcePageCount;
   const unpaddedPageCount =
     1 + // whole-book title page
     tocLayout.pages.length +
+    introductionPages.length +
     works.length + // one title page per work
     bodyPageCount +
+    closingPages.length +
     sourcePageCount +
     1; // colophon
   const totalPageCount = padPerfectBindingBodyPageCount(unpaddedPageCount, layoutVersion);
@@ -282,10 +443,14 @@ export function calculateFinishedBookLayout(
     bodyPageCount,
     tocLayout,
     sourcePageCount,
-    firstSourcePageNumber: tocLayout.colophonPageNumber,
-    colophonPageNumber: tocLayout.colophonPageNumber + sourcePageCount,
+    firstSourcePageNumber,
+    colophonPageNumber,
     unpaddedPageCount,
     paddingPageCount: totalPageCount - unpaddedPageCount,
     totalPageCount,
+    introductionPages,
+    closingPages,
+    ...(tocLayout.introductionPageNumber !== undefined ? { introductionPageNumber: tocLayout.introductionPageNumber } : {}),
+    ...(tocLayout.closingPageNumber !== undefined ? { closingPageNumber: tocLayout.closingPageNumber } : {}),
   };
 }

@@ -7,6 +7,11 @@ type TestOrder = {
   profileId: "private-demo-28" | "private-demo-120";
   status: string;
   title: string;
+  editorNotesSummary?: {
+    introductionPageCount?: number;
+    closingHeading?: "あとがき" | "おわりに";
+    closingPageCount?: number;
+  };
   pageCount: number;
   amountYen: number;
   currency: string;
@@ -56,7 +61,7 @@ export function PrivateStagingTestOrdersClient() {
             <thead><tr><th className="p-3">テスト注文</th><th className="p-3">書名</th><th className="p-3">ページ</th><th className="p-3">金額</th><th className="p-3">状態</th><th className="p-3">作成日時</th><th className="p-3">印刷データ</th></tr></thead>
             <tbody>{orders.map((order) => <tr key={order.orderId} className="border-t border-amber-200">
               <td className="p-3 font-mono text-xs">{order.orderId.slice(0, 8)}…</td>
-              <td className="p-3">{order.title}</td><td className="p-3">{order.pageCount}</td>
+              <td className="p-3">{order.title}{order.editorNotesSummary && <div className="mt-1 text-xs text-stone-600">編者文 {order.editorNotesSummary.introductionPageCount !== undefined ? `はじめに ${order.editorNotesSummary.introductionPageCount}p` : ""}{order.editorNotesSummary.closingHeading ? `${order.editorNotesSummary.introductionPageCount !== undefined ? "・" : ""}${order.editorNotesSummary.closingHeading} ${order.editorNotesSummary.closingPageCount}p` : ""}</div>}</td><td className="p-3">{order.pageCount}</td>
               <td className="p-3">{new Intl.NumberFormat("ja-JP").format(order.amountYen)}円・test</td>
               <td className="p-3">{statusLabel(order.status)}</td><td className="p-3">{new Date(order.createdAt).toLocaleString("ja-JP")}</td>
               <td className="p-3">{order.status === "assets_ready" ? <span className="flex gap-3">
