@@ -34,6 +34,7 @@
     "render:pdf-worker": "node --experimental-strip-types scripts/render-order-assets-worker.mjs",
     "render:pdf-worker:self-test": "node --experimental-strip-types scripts/render-order-assets-worker.mjs --self-test",
     "test:pdf-render-queue": "node --experimental-strip-types --test tests/pdf-render-queue-worker.test.mjs tests/pdf-render-rights-finalization-migration.test.mjs",
+  "test:private-staging-workers": "node --experimental-strip-types --test tests/private-staging-worker-bridge.test.mjs",
     "fetch:pdf-worker-font": "node scripts/fetch-pinned-pdf-font.mjs",
     "compare:final-typography": "node --experimental-strip-types scripts/compare-final-typography.mjs",
     "compare:final-toc": "node --experimental-strip-types scripts/compare-final-toc-layout.mjs",

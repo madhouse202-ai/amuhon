@@ -22,6 +22,8 @@ const STORAGE_TIMEOUT_MS = 60_000;
 
 type QueueEnvironment = Record<string, string | undefined>;
 type QueueConfig = { origin: string; projectRef: string; credential: NonNullable<ReturnType<typeof getSupabaseServiceCredential>> };
+type PdfRenderQueueOptions = { privateStagingOrderId?: string };
+const PRIVATE_STAGING_PROJECT_REF = "ahxnmkuvdpzctcwcyadl";
 
 export class PdfRenderQueueAdapterError extends Error {
   constructor() {
@@ -111,10 +113,19 @@ function objectUrl(config: QueueConfig, key: string): string {
 export function createSupabasePdfRenderQueueAdapter(
   env: QueueEnvironment = process.env,
   fetchImpl: typeof fetch = fetch,
+  options: PdfRenderQueueOptions = {},
 ): PdfRenderQueueRpc & PdfRenderQueueStorage {
   const config = parsePdfRenderQueueConfig(env);
   if (!config) throw new PdfRenderQueueAdapterError();
   const validConfig: QueueConfig = config;
+  const privateStagingOrderId = options.privateStagingOrderId;
+  if (privateStagingOrderId !== undefined &&
+      (!UUID.test(privateStagingOrderId) || env.NODE_ENV !== "production" ||
+       env.AMUHON_PRIVATE_STAGING_WORKER_ENABLED !== "true" ||
+       validConfig.projectRef !== PRIVATE_STAGING_PROJECT_REF ||
+       validConfig.origin !== `https://${PRIVATE_STAGING_PROJECT_REF}.supabase.co`)) {
+    throw new PdfRenderQueueAdapterError();
+  }
 
   async function rpc(name: string, args: Record<string, unknown>, timeoutMs = RPC_TIMEOUT_MS): Promise<unknown> {
     let response: Response;
@@ -143,11 +154,19 @@ export function createSupabasePdfRenderQueueAdapter(
   return {
     async claim(leaseSeconds) {
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 60 || leaseSeconds > 1800) throw new PdfRenderQueueAdapterError();
-      return parseClaim(await rpc("claim_amuhon_order_pdf_render_job", { p_lease_seconds: leaseSeconds }));
+      return parseClaim(await rpc(
+        privateStagingOrderId ? "claim_amuhon_private_staging_order_pdf_render_job_v1" : "claim_amuhon_order_pdf_render_job",
+        privateStagingOrderId
+          ? { p_order_id: privateStagingOrderId, p_lease_seconds: leaseSeconds }
+          : { p_lease_seconds: leaseSeconds },
+      ));
     },
     async fail(orderId, leaseId, errorCode: PdfRenderErrorCode) {
-      if (!UUID.test(orderId) || !UUID.test(leaseId)) throw new PdfRenderQueueAdapterError();
-      const value = await rpc("fail_amuhon_order_pdf_render_job", {
+      if (!UUID.test(orderId) || !UUID.test(leaseId) ||
+          (privateStagingOrderId !== undefined && orderId !== privateStagingOrderId)) throw new PdfRenderQueueAdapterError();
+      const value = await rpc(privateStagingOrderId
+        ? "fail_amuhon_private_staging_order_pdf_render_job_v1"
+        : "fail_amuhon_order_pdf_render_job", {
         p_order_id: orderId,
         p_lease_id: leaseId,
         p_error_code: errorCode,
@@ -156,8 +175,11 @@ export function createSupabasePdfRenderQueueAdapter(
       return value;
     },
     async complete(input: PdfRenderCommit) {
-      if (!UUID.test(input.orderId) || !UUID.test(input.leaseId)) throw new PdfRenderQueueAdapterError();
-      const value = await rpc("complete_amuhon_order_pdf_render_job", {
+      if (!UUID.test(input.orderId) || !UUID.test(input.leaseId) ||
+          (privateStagingOrderId !== undefined && input.orderId !== privateStagingOrderId)) throw new PdfRenderQueueAdapterError();
+      const value = await rpc(privateStagingOrderId
+        ? "complete_amuhon_private_staging_order_pdf_render_job_v1"
+        : "complete_amuhon_order_pdf_render_job", {
         p_order_id: input.orderId,
         p_lease_id: input.leaseId,
         p_body_object_key: input.bodyObjectKey,
@@ -176,6 +198,9 @@ export function createSupabasePdfRenderQueueAdapter(
       return state;
     },
     async putIfAbsent(input) {
+      if (privateStagingOrderId !== undefined && input.key.split("/")[0] !== privateStagingOrderId) {
+        throw new PdfRenderQueueAdapterError();
+      }
       const expectedType = input.key.endsWith("/body.pdf") ? "application/pdf" : "image/png";
       if (input.contentType !== expectedType || input.bytes.byteLength < 1 || input.bytes.byteLength > 40_000_000) {
         throw new PdfRenderQueueAdapterError();
@@ -204,6 +229,9 @@ export function createSupabasePdfRenderQueueAdapter(
     },
     async removeIfPresent(input) {
       // Validate the entire lease-scoped object key before issuing a delete.
+      if (privateStagingOrderId !== undefined && input.key.split("/")[0] !== privateStagingOrderId) {
+        throw new PdfRenderQueueAdapterError();
+      }
       objectUrl(validConfig, input.key);
       let response: Response;
       try {

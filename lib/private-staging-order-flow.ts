@@ -1,6 +1,6 @@
 import "server-only";
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -9,7 +9,7 @@ import { classifyAozoraCommercialRights, createAozoraCommercialRightsSnapshot } 
 import { normalizeAozoraPersonId } from "./aozora-author-search.ts";
 import { resolveAozoraRightsCatalog, resolveAozoraWorkEditionsWithCatalog } from "./aozora-edition.ts";
 import type { BookData, BookWork, CoverColor, CoverStyle } from "./book.ts";
-import { quoteOrderPrice } from "./order-pricing.ts";
+import { CURRENT_ORDER_PRICE_VERSION, quoteOrderPrice } from "./order-pricing.ts";
 import { MAX_ORDER_ASSET_BYTES, MAX_ORDER_UPLOAD_BODY_BYTES, assertDeclaredPdfPageCount, validateBodyPdf, validateCoverPng } from "./order-assets.ts";
 import { calculateCoverLayout, CURRENT_BODY_LAYOUT_VERSION } from "./production.ts";
 import { getPrivateDemoCandidateCatalog, isPrivateDemoWorkBlocked, PRIVATE_DEMO_TEST_AUTHOR_SET_ID } from "./private-demo-catalog.ts";
@@ -40,6 +40,7 @@ type PrivateFlowRow = {
   cover_style: CoverStyle;
   cover_color: CoverColor;
   amount_yen: number | null;
+  pricing_version: string | null;
   currency: "jpy";
   stripe_checkout_session_id: string | null;
   stripe_livemode: false;
@@ -49,6 +50,17 @@ type PrivateFlowRow = {
   files_ready_at: string | null;
   paid_at: string | null;
   assets_ready_at: string | null;
+  worker_requested_at: string | null;
+  worker_requested_by: string | null;
+  pdf_worker_state: "not_requested" | "queued" | "rendering" | "succeeded" | "failed" | "rights_stopped";
+  pdf_worker_body_object_key: string | null;
+  pdf_worker_cover_object_key: string | null;
+  pdf_worker_body_sha256: string | null;
+  pdf_worker_cover_sha256: string | null;
+  pdf_worker_page_count: number | null;
+  pdf_worker_body_size_bytes: number | null;
+  pdf_worker_cover_size_bytes: number | null;
+  notification_capture_state: "not_requested" | "queued" | "sending" | "captured" | "failed";
   created_at: string;
 };
 
@@ -201,6 +213,7 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     ownerDecision: { source: "user_instruction", scope: "owner_only_until_2026-12-25", publicRelease: false, livePayment: false },
     selectedOrder: input.book.workIds,
     bodyPdfPageCount: input.pageCount,
+    priceSnapshot: { pricingVersion: CURRENT_ORDER_PRICE_VERSION, amountYen, currency: "jpy" },
     cover: { style: input.book.coverStyle, color: input.book.coverColor },
     catalogFetchedAt: edition.catalogFetchedAt,
     catalogSha256: edition.catalogSha256,
@@ -240,6 +253,7 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     cover_style: book.coverStyle,
     cover_color: book.coverColor,
     amount_yen: amountYen,
+    pricing_version: CURRENT_ORDER_PRICE_VERSION,
     currency: "jpy",
     stripe_livemode: false,
     source_manifest: sourceManifest,
@@ -621,10 +635,16 @@ export async function reconcilePrivateStagingOrderPayment(orderId: string, suppl
 
 export async function listPrivateStagingOrderFlowTests() {
   const { data, error } = await serviceClient().from(TABLE)
-    .select("order_id, status, book_title, editor_label, work_ids, book_snapshot, body_pdf_page_count, cover_style, cover_color, amount_yen, currency, created_at, paid_at, assets_ready_at")
+    .select("order_id, status, book_title, editor_label, work_ids, book_snapshot, body_pdf_page_count, cover_style, cover_color, amount_yen, pricing_version, source_manifest, currency, created_at, paid_at, assets_ready_at, worker_requested_at, pdf_worker_state, notification_capture_state, pdf_worker_page_count")
     .order("created_at", { ascending: false }).limit(30);
   if (error || !data) throw new Error("private_staging_order_flow_list_failed");
-  return data.map((row) => ({
+  return data.map((row) => {
+    const sourceManifest = record(row.source_manifest) ? row.source_manifest : {};
+    const priceSnapshot = record(sourceManifest.priceSnapshot) ? sourceManifest.priceSnapshot : {};
+    const pricingVersion = typeof row.pricing_version === "string"
+      ? row.pricing_version
+      : typeof priceSnapshot.pricingVersion === "string" ? priceSnapshot.pricingVersion : null;
+    return {
     orderId: row.order_id as string,
     status: row.status as PrivateFlowStatus,
     title: row.book_title as string,
@@ -636,12 +656,48 @@ export async function listPrivateStagingOrderFlowTests() {
     coverStyle: row.cover_style as CoverStyle,
     coverColor: row.cover_color as CoverColor,
     amountYen: row.amount_yen as number | null,
+    pricingVersion,
     currency: row.currency as "jpy",
     createdAt: row.created_at as string,
     paidAt: row.paid_at as string | null,
     assetsReadyAt: row.assets_ready_at as string | null,
+    workerRequestedAt: row.worker_requested_at as string | null,
+    pdfWorkerState: row.pdf_worker_state as PrivateFlowRow["pdf_worker_state"],
+    notificationCaptureState: row.notification_capture_state as PrivateFlowRow["notification_capture_state"],
+    renderedPageCount: row.pdf_worker_page_count as number | null,
     testOnly: true as const,
-  }));
+  };
+  });
+}
+
+export async function requestPrivateStagingOrderWorkerProcessing(orderId: string, actorId: string): Promise<{
+  state: "queued" | "already_requested";
+  pdfState: PrivateFlowRow["pdf_worker_state"];
+  notificationState: PrivateFlowRow["notification_capture_state"];
+}> {
+  if (!isPrivateStagingOrderFlowEnabled() || !UUID_V4.test(orderId) || !UUID_V4.test(actorId)) {
+    throw new Error("private_staging_worker_request_invalid");
+  }
+  const { data, error } = await serviceClient().rpc("request_amuhon_private_staging_worker_v1", {
+    p_order_id: orderId,
+    p_actor_id: actorId,
+  });
+  if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("private_staging_worker_request_failed");
+  }
+  const result = data as Record<string, unknown>;
+  if ((result.state !== "queued" && result.state !== "already_requested") ||
+      typeof result.pdfState !== "string" ||
+      !["not_requested", "queued", "rendering", "succeeded", "failed", "rights_stopped"].includes(result.pdfState) ||
+      typeof result.notificationState !== "string" ||
+      !["not_requested", "queued", "sending", "captured", "failed"].includes(result.notificationState)) {
+    throw new Error("private_staging_worker_request_response_invalid");
+  }
+  return {
+    state: result.state,
+    pdfState: result.pdfState as PrivateFlowRow["pdf_worker_state"],
+    notificationState: result.notificationState as PrivateFlowRow["notification_capture_state"],
+  };
 }
 
 export async function getPrivateStagingOrderFlowForAdmin(orderId: string): Promise<PrivateFlowRow | null> {
@@ -662,6 +718,32 @@ export async function readPrivateStagingOrderFlowAsset(orderId: string, asset: "
   } catch {
     return null;
   }
+}
+
+export async function readPrivateStagingWorkerAsset(orderId: string, asset: "body" | "cover"): Promise<{ bytes: Buffer; filename: string; contentType: string } | null> {
+  if (!UUID_V4.test(orderId)) return null;
+  const row = await selectOrder(orderId);
+  const objectKey = asset === "body" ? row?.pdf_worker_body_object_key : row?.pdf_worker_cover_object_key;
+  const expectedHash = asset === "body" ? row?.pdf_worker_body_sha256 : row?.pdf_worker_cover_sha256;
+  const expectedSize = asset === "body" ? row?.pdf_worker_body_size_bytes : row?.pdf_worker_cover_size_bytes;
+  if (!row || row.status !== "assets_ready" || row.pdf_worker_state !== "succeeded" ||
+      row.pdf_worker_page_count !== row.body_pdf_page_count || !objectKey || !expectedHash ||
+      !/^[a-f0-9]{64}$/u.test(expectedHash) || !expectedSize || expectedSize < 1 || expectedSize > MAX_ORDER_ASSET_BYTES ||
+      objectKey !== `${orderId}/${objectKey.split("/")[1]}/${asset === "body" ? "body.pdf" : "cover.png"}` ||
+      !UUID_V4.test(objectKey.split("/")[1] ?? "")) return null;
+  const { data, error } = await serviceClient().storage.from("amuhon-order-files").download(objectKey);
+  if (error || !data || data.size !== expectedSize || data.size > MAX_ORDER_ASSET_BYTES) return null;
+  const bytes = Buffer.from(await data.arrayBuffer());
+  if (asset === "body") {
+    const checked = await validateBodyPdf(bytes);
+    if (checked.pageCount !== row.body_pdf_page_count || checked.sha256 !== expectedHash) return null;
+    return { bytes, filename: "amuhon-private-test-worker-body.pdf", contentType: "application/pdf" };
+  }
+  const checked = await validateCoverPng(bytes, row.body_pdf_page_count);
+  const expectedLayout = calculateCoverLayout(row.body_pdf_page_count);
+  if (!expectedLayout || checked.width !== expectedLayout.pixelWidth || checked.height !== expectedLayout.pixelHeight ||
+      createHash("sha256").update(bytes).digest("hex") !== expectedHash) return null;
+  return { bytes, filename: "amuhon-private-test-worker-cover.png", contentType: "image/png" };
 }
 
 export const PRIVATE_STAGING_ORDER_FLOW_UPLOAD_LIMIT = MAX_ORDER_UPLOAD_BODY_BYTES;

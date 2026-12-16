@@ -27,6 +27,8 @@ const APP_STOP_TIMEOUT_MS = 5_000;
 const OUTPUT_ROOT = path.join(ROOT, "tmp", "pdf-renderer-worker");
 const DEFAULT_FONT_PATH = path.join(ROOT, ".local-assets", "fonts", "NotoSerifCJKjp-Regular.otf");
 const CURRENT_RIGHTS_POLICY = getCurrentAozoraRightsPolicyBinding();
+const PRIVATE_STAGING_PROJECT_REF = "ahxnmkuvdpzctcwcyadl";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function logCode(code, metrics = "") {
   const safeMetrics = metrics ? ` ${metrics}` : "";
@@ -405,29 +407,45 @@ async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
 async function main() {
   const selfTest = process.argv.length === 3 && process.argv[2] === "--self-test";
   const queueMode = process.argv.length === 3 && process.argv[2] === "--run-queue-once";
-  if (!selfTest && !queueMode && (process.argv.length !== 2 || process.stdin.isTTY)) {
-    throw new Error("provide a bounded JSON job on stdin, --self-test, or --run-queue-once");
+  const privateStagingOrderId = process.argv.length === 4 && process.argv[2] === "--run-private-staging-order"
+    ? process.argv[3]
+    : null;
+  const privateStagingQueueMode = privateStagingOrderId !== null && UUID.test(privateStagingOrderId);
+  if (!selfTest && !queueMode && !privateStagingQueueMode && (process.argv.length !== 2 || process.stdin.isTTY)) {
+    throw new Error("provide a bounded JSON job on stdin, --self-test, --run-queue-once, or --run-private-staging-order <id>");
+  }
+  if (process.argv[2] === "--run-private-staging-order" && !privateStagingQueueMode) {
+    throw new Error("private_staging_order_id_invalid");
   }
   if (!existsSync(path.join(ROOT, ".next", "BUILD_ID"))) throw new Error("production_build_missing");
-  if (queueMode && (process.env.NODE_ENV !== "production" ||
+  if ((queueMode || privateStagingQueueMode) && (process.env.NODE_ENV !== "production" ||
       process.env.AMUHON_PDF_WORKER_BROWSER_MODE !== "pinned" ||
       process.env.AMUHON_PDF_QUEUE_ENABLED !== "true")) {
     throw new Error("queue_worker_not_enabled");
   }
-  if (queueMode && (!process.env.AMUHON_PDF_WORKER_SECRET || process.env.AMUHON_PDF_WORKER_SECRET.length < 32)) {
+  if ((queueMode || privateStagingQueueMode) && (!process.env.AMUHON_PDF_WORKER_SECRET || process.env.AMUHON_PDF_WORKER_SECRET.length < 32)) {
     throw new Error("renderer_internal_auth_unavailable");
+  }
+  if (privateStagingQueueMode && (process.env.AMUHON_PRIVATE_STAGING_WORKER_ENABLED !== "true" ||
+      process.env.AMUHON_PDF_QUEUE_PROJECT_REF !== PRIVATE_STAGING_PROJECT_REF)) {
+    throw new Error("private_staging_worker_disabled");
   }
   // Validate the exact project host and required secret before starting a server
   // or attempting any queue/Storage request.
-  const queueAdapter = queueMode ? createSupabasePdfRenderQueueAdapter() : null;
-  const job = queueMode ? null : selfTest ? createSelfTestJob() : await readInput();
-  if (!queueMode && !job) throw new Error("self_test_fixture_invalid");
+  const queueAdapter = queueMode
+    ? createSupabasePdfRenderQueueAdapter()
+    : privateStagingQueueMode
+      ? createSupabasePdfRenderQueueAdapter(process.env, fetch, { privateStagingOrderId })
+      : null;
+  const useQueue = queueMode || privateStagingQueueMode;
+  const job = useQueue ? null : selfTest ? createSelfTestJob() : await readInput();
+  if (!useQueue && !job) throw new Error("self_test_fixture_invalid");
 
   const port = getPort();
   const browserExecutable = await chooseBrowserExecutable();
   const fontBytes = await loadPinnedFont();
   let claimedQueueJob = null;
-  if (queueMode) {
+  if (useQueue) {
     try {
       claimedQueueJob = await queueAdapter.claim(PDF_RENDER_LEASE_SECONDS);
     } catch {
@@ -450,7 +468,7 @@ async function main() {
     logCode("APP_SERVER_START");
     server = await startAppServer(port);
     logCode("APP_SERVER_READY");
-    if (queueMode) {
+    if (useQueue) {
       await runQueueOnce(`http://127.0.0.1:${port}`, fontBytes, queueAdapter, claimedQueueJob);
     } else {
       result = await renderPdfRendererJob(
@@ -469,7 +487,7 @@ async function main() {
       console.log(`Spread cover PNG: ${path.relative(ROOT, saved.pngPath)}`);
     }
   } catch {
-    if (!queueMode || !claimedQueueJob) throw new Error("worker_render_failed");
+    if (!useQueue || !claimedQueueJob) throw new Error("worker_render_failed");
     try {
       const recorded = await queueAdapter.fail(
         claimedQueueJob.orderId,
@@ -506,7 +524,7 @@ main().catch((error) => {
     "app_runtime_copy_next_config_ts_failed", "app_server_spawn_failed", "app_server_exited", "app_server_start_timeout",
     "cover_download_failed", "cover_too_large", "cover_spine_text_does_not_fit", "self_test_ruby_missing",
     "cover_navigation_failed", "pinned_font_invalid", "production_build_missing", "self_test_fixture_invalid",
-    "queue_worker_not_enabled",
+    "queue_worker_not_enabled", "private_staging_worker_disabled", "private_staging_order_id_invalid",
   ]);
   const code = error instanceof Error && known.has(error.message) ? error.message.toUpperCase() : "WORKER_RENDER_FAILED";
   logCode(code);

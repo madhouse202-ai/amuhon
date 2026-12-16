@@ -36,6 +36,7 @@ steps:
         npm run test:aozora-commercial-rights
         npm run test:order-validation-sql
         npm run test:pdf-render-queue
+        npm run test:private-staging-workers
   - id: build-renderer
     name: gcr.io/cloud-builders/docker
     waitFor: [checks]
