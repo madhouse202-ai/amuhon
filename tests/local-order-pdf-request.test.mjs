@@ -173,6 +173,13 @@ test("renderer follows the validated development port and still rejects non-loop
   );
   assert.equal(dynamic.renderUrl, "http://localhost:3101/final");
   assert.equal(dynamic.renderOrigin, "http://localhost:3101");
+  const ipv4Port3001 = resolveFinalPdfRendererConfig(
+    { NODE_ENV: "development" },
+    "win32",
+    "http://127.0.0.1:3001/final",
+  );
+  assert.equal(ipv4Port3001.renderUrl, "http://127.0.0.1:3001/final");
+  assert.equal(ipv4Port3001.renderOrigin, "http://127.0.0.1:3001");
   for (const value of [
     "https://localhost:3101/final",
     "http://192.168.1.5:3101/final",
@@ -201,6 +208,12 @@ test("local development render origin requires same-origin HTTP loopback and an 
   });
   assert.equal(getLocalDevelopmentOrigin(ipv4Request, "/api/dev/order-pdf"), "http://127.0.0.1:3002");
 
+  const nextNormalizedRequest = new Request("http://localhost:3001/api/dev/order-pdf", {
+    method: "POST",
+    headers: { origin: "http://127.0.0.1:3001", host: "127.0.0.1:3001" },
+  });
+  assert.equal(getLocalDevelopmentOrigin(nextNormalizedRequest, "/api/dev/order-pdf"), "http://127.0.0.1:3001");
+
   for (const [url, origin, host, path] of [
     ["http://localhost:3101/api/dev/order-pdf", "http://localhost:3000", "localhost:3101", "/api/dev/order-pdf"],
     ["http://192.168.1.4:3101/api/dev/order-pdf", "http://192.168.1.4:3101", "192.168.1.4:3101", "/api/dev/order-pdf"],
@@ -216,6 +229,18 @@ test("local development render origin requires same-origin HTTP loopback and an 
     headers: { origin: "http://localhost:3000", host: "localhost:3101" },
   });
   assert.equal(inspectLocalDevelopmentOrigin(mismatch, "/api/dev/order-pdf").failureCode, "LOCAL_ORIGIN_MISMATCH");
+
+  const nonLoopbackHost = new Request("http://localhost:3101/api/dev/order-pdf", {
+    method: "POST",
+    headers: { origin: "http://127.0.0.1:3101", host: "attacker.example:3101" },
+  });
+  assert.equal(inspectLocalDevelopmentOrigin(nonLoopbackHost, "/api/dev/order-pdf").failureCode, "LOCAL_HOST_HEADER_MISMATCH");
+
+  const wrongOriginPort = new Request("http://localhost:3101/api/dev/order-pdf", {
+    method: "POST",
+    headers: { origin: "http://127.0.0.1:3000", host: "127.0.0.1:3101" },
+  });
+  assert.equal(inspectLocalDevelopmentOrigin(wrongOriginPort, "/api/dev/order-pdf").failureCode, "LOCAL_ORIGIN_MISMATCH");
 });
 
 test("production renderer requires an absolute Chromium path and loopback /final URL", () => {

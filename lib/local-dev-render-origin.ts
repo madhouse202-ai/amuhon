@@ -36,12 +36,26 @@ export function inspectLocalDevelopmentOrigin(
       originUrl.username || originUrl.password || originUrl.pathname !== "/" || originUrl.search || originUrl.hash) {
     return { origin: null, failureCode: "LOCAL_ORIGIN_HEADER_REJECTED" };
   }
-  if (originUrl.origin !== requestUrl.origin) return { origin: null, failureCode: "LOCAL_ORIGIN_MISMATCH" };
   const hostHeader = request.headers.get("host")?.toLowerCase();
-  if (!hostHeader || hostHeader !== requestUrl.host.toLowerCase()) {
+  let hostUrl: URL;
+  try {
+    if (!hostHeader) return { origin: null, failureCode: "LOCAL_HOST_HEADER_MISMATCH" };
+    hostUrl = new URL(`http://${hostHeader}`);
+  } catch {
     return { origin: null, failureCode: "LOCAL_HOST_HEADER_MISMATCH" };
   }
-  return { origin: requestUrl.origin, failureCode: null };
+  if (hostUrl.protocol !== "http:" || !LOOPBACK_HOSTS.has(hostUrl.hostname.toLowerCase()) || !hostUrl.port ||
+      hostUrl.username || hostUrl.password || hostUrl.pathname !== "/" || hostUrl.search || hostUrl.hash ||
+      hostUrl.port !== requestUrl.port) {
+    return { origin: null, failureCode: "LOCAL_HOST_HEADER_MISMATCH" };
+  }
+  // Next's development server may normalize the request URL hostname while
+  // preserving the incoming Host header. Bind browser Origin to that actual
+  // loopback Host and port instead of the framework-normalized URL hostname.
+  if (originUrl.protocol !== requestUrl.protocol || originUrl.host.toLowerCase() !== hostUrl.host.toLowerCase()) {
+    return { origin: null, failureCode: "LOCAL_ORIGIN_MISMATCH" };
+  }
+  return { origin: originUrl.origin, failureCode: null };
 }
 
 export function getLocalDevelopmentOrigin(
