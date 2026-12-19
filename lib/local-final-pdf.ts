@@ -15,6 +15,7 @@ import {
 } from "./final-typography-preview.ts";
 import { isNotoSerifJpRenderedFont } from "./noto-serif-jp-preview.ts";
 import {
+  isAllowedFinalPdfFontRequest,
   resolveFinalPdfRendererConfig,
   type FinalPdfRendererConfig,
 } from "./final-pdf-renderer-config.ts";
@@ -503,9 +504,15 @@ export async function renderLocalFinalBodyPdf(
             await route.abort("blockedbyclient");
             return;
           }
-          if (requestUrl.pathname.startsWith("/api/")) {
-            if (requestUrl.pathname === "/api/dev/final-typography-font" &&
-                route.request().method() === "POST" && options.notoFontBytes) {
+          const fontRequest = route.request();
+          const fontRequestBody = fontRequest.postDataBuffer();
+          if (isAllowedFinalPdfFontRequest(
+            requestUrl,
+            fontRequest.method(),
+            rendererConfig.renderOrigin,
+            fontRequestBody?.byteLength ?? 0,
+          )) {
+            if (options.notoFontBytes) {
               await route.fulfill({
                 status: 200,
                 contentType: "font/otf",
@@ -515,8 +522,13 @@ export async function renderLocalFinalBodyPdf(
                 },
                 body: Buffer.from(options.notoFontBytes.buffer, options.notoFontBytes.byteOffset, options.notoFontBytes.byteLength),
               });
-              return;
+            } else {
+              // The existing local endpoint verifies the pinned font bytes and same-origin request.
+              await route.continue();
             }
+            return;
+          }
+          if (requestUrl.pathname.startsWith("/api/")) {
             await route.abort("blockedbyclient");
             return;
           }
@@ -694,7 +706,7 @@ export async function renderLocalFinalBodyPdf(
         location: element.closest("fieldset") ? "typography" : element.closest("main") ? "main" : "other",
       })));
       const alertText = appAlerts.map((alert) => alert.text);
-      if (alertText.some((text) => text.includes("Noto Serif JPの開発用フォント"))) {
+      if (alertText.some((text) => text.includes(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE))) {
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutNotoAlertFailure);
         throw new Error(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE);
       }

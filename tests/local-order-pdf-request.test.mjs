@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-import { resolveFinalPdfRendererConfig } from "../lib/final-pdf-renderer-config.ts";
+import { isAllowedFinalPdfFontRequest, resolveFinalPdfRendererConfig } from "../lib/final-pdf-renderer-config.ts";
 import { getLocalDevelopmentOrigin, inspectLocalDevelopmentOrigin } from "../lib/local-dev-render-origin.ts";
 import { parseLocalOrderPdfRequest } from "../lib/local-order-pdf-request.ts";
 
@@ -195,6 +195,23 @@ test("renderer follows the validated development port and still rejects non-loop
   ));
 });
 
+test("isolated renderer allows only an empty same-origin development font request", () => {
+  const origin = "http://127.0.0.1:3001";
+  const allowed = new URL(`${origin}/api/dev/final-typography-font`);
+  assert.equal(isAllowedFinalPdfFontRequest(allowed, "POST", origin, 0), true);
+
+  for (const [url, method, requestOrigin, bodyByteLength] of [
+    [`${origin}/api/dev/final-typography-font?path=x`, "POST", origin, 0],
+    [`${origin}/api/dev/final-typography-font`, "GET", origin, 0],
+    [`${origin}/api/dev/final-typography-font`, "POST", origin, 1],
+    [`${origin}/api/aozora`, "POST", origin, 0],
+    ["http://localhost:3001/api/dev/final-typography-font", "POST", origin, 0],
+    ["https://example.com/api/dev/final-typography-font", "POST", origin, 0],
+  ]) {
+    assert.equal(isAllowedFinalPdfFontRequest(new URL(url), method, requestOrigin, bodyByteLength), false, url);
+  }
+});
+
 test("local development render origin requires same-origin HTTP loopback and an explicit port", () => {
   const localRequest = new Request("http://localhost:3101/api/dev/order-pdf", {
     method: "POST",
@@ -295,6 +312,9 @@ test("renderer stays development-only at its API and seeds only the isolated ren
   assert.match(route, /MAX_REQUEST_BYTES = 8_500_000/);
   assert.match(renderer, /resolveFinalPdfRendererConfig\(\)/);
   assert.match(renderer, /location\.origin === renderOrigin/);
+  assert.match(renderer, /isAllowedFinalPdfFontRequest\(/);
+  assert.match(renderer, /else\s*\{\s*\/\/ The existing local endpoint verifies the pinned font bytes and same-origin request\.\s*await route\.continue\(\);/);
+  assert.match(renderer, /text\.includes\(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE\)/);
   assert.match(renderer, /page\.goto\(rendererConfig\.renderUrl/);
   assert.match(rendererConfig, /ORDER_PDF_CHROMIUM_EXECUTABLE_PATH/);
   assert.match(rendererConfig, /ORDER_PDF_RENDER_URL/);

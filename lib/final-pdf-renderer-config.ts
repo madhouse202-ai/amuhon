@@ -34,6 +34,23 @@ function parseInternalFinalUrl(value: string): URL | null {
   }
 }
 
+/** Only the zero-body, same-origin development font endpoint may pass the local API request block. */
+export function isAllowedFinalPdfFontRequest(
+  requestUrl: URL,
+  method: string,
+  renderOrigin: string,
+  bodyByteLength: number,
+): boolean {
+  const renderUrl = parseInternalFinalUrl(`${renderOrigin}/final`);
+  return renderUrl?.origin === renderOrigin &&
+    requestUrl.origin === renderOrigin &&
+    requestUrl.pathname === "/api/dev/final-typography-font" &&
+    requestUrl.search === "" &&
+    requestUrl.hash === "" &&
+    method === "POST" &&
+    bodyByteLength === 0;
+}
+
 /**
  * Production rendering must point at an explicitly configured loopback /final
  * endpoint and Chromium executable. Local development keeps its prior defaults.
