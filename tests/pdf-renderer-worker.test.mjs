@@ -208,6 +208,7 @@ test("container and worker keep the browser, font, output, and DB boundaries exp
   assert.match(worker, /NOTO_DIAGNOSTIC_COUNTS/);
   assert.match(worker, /targets_by_kind=\$\{targets\} empty_by_kind=\$\{empty\}/);
   assert.match(worker, /passage\.repeat\(140\)/);
+  assert.match(worker, /Bonjour, le monde\./, "the offline renderer self-test must exercise measured Latin word spacing");
   assert.match(worker, /if \(selfTest && result\.rubyCount <= 0\) throw new Error\("self_test_ruby_missing"\)/);
   assert.match(worker, /minimalServerEnvironment/);
   assert.match(worker, /--run-queue-once/);
@@ -221,7 +222,7 @@ test("container and worker keep the browser, font, output, and DB boundaries exp
   assert.match(worker, /path\.relative\(ROOT, saved\.pdfPath\)/);
   assert.doesNotMatch(worker, /console\.log\(`Body PDF: \$\{saved\.pdfPath\}`\)/);
   assert.match(renderer, /renderLocalFinalBodyPdf\(input\.book, expectedBodyPdfPageCount/);
-  assert.match(finalPage, /data-final-layout-ready=\{canPrint \? "true" : "false"\}/);
+  assert.match(finalPage, /data-final-layout-ready=\{canPrint && latinSpacingReady \? "true" : "false"\}/);
   assert.match(finalPage, /data-submission-page-count=\{submissionPageCount\}/);
   assert.match(localPdf, /data-final-layout-ready="true"/);
   assert.match(localPdf, /data-submission-page-count/);

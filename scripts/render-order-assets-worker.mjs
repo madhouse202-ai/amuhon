@@ -72,7 +72,7 @@ function createSelfTestJob() {
     { id: "000016", title: "試作・雨の記録", author: "青空文庫テスト", cardUrl: "https://www.aozora.gr.jp/cards/000000/card16.html", textUrl: "https://www.aozora.gr.jp/cards/000000/files/16_1.txt", xhtmlUrl: "https://www.aozora.gr.jp/cards/000000/files/16_1.html" },
     { id: "000017", title: "試作・夜の記録", author: "青空文庫テスト", cardUrl: "https://www.aozora.gr.jp/cards/000000/card17.html", textUrl: "https://www.aozora.gr.jp/cards/000000/files/17_1.txt", xhtmlUrl: "https://www.aozora.gr.jp/cards/000000/files/17_1.html" },
   ];
-  const passage = "春の風が庭を通り、古い木立には淡い光が差していた。｜小径《こみち》を歩く人は、遠くの鐘の音に耳を澄ませる。雨上がりの石畳、静かな水面、そして一冊の本。文章の配置と縦書きの流れを確かめるための合成試験本文である。\n\n";
+  const passage = "春の風が庭を通り、古い木立には淡い光が差していた。｜小径《こみち》を歩く人は、遠くの鐘の音に耳を澄ませる。雨上がりの石畳、静かな水面、そして一冊の本。文章の配置と縦書きの流れを確かめるための合成試験本文である。 Bonjour, le monde.\n\n";
   // Keep the synthetic book long enough for the existing cover-spine safety rule.
   const text = passage.repeat(140);
   return parsePdfRenderJob({
