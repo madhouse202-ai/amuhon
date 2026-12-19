@@ -1,4 +1,5 @@
 import { compareJapaneseReadings, getAvailableGojuonLetters, getGojuonIndexLetter, GOJUON_LETTERS } from "../../../lib/kana-index.ts";
+import { createHash } from "node:crypto";
 import { resolveAozoraRightsCatalog, type AozoraCatalogContributor, type AozoraRightsCatalogWork } from "../../../lib/aozora-edition.ts";
 import authorSearchAliases from "../../../data/aozora-author-search-aliases-v1.json" with { type: "json" };
 import {
@@ -10,7 +11,8 @@ import {
 } from "../../../lib/aozora-author-search.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
 import { filterAozoraWorksByApprovedScope } from "../../../lib/aozora-rights-scope.ts";
-import { filterPrivateDemoCatalog, isPrivateDemoCatalogRequest } from "../../../lib/private-demo-catalog.ts";
+import { filterPrivateStagingACandidateCatalog, isPrivateDemoCatalogRequest } from "../../../lib/private-demo-catalog.ts";
+import { getPrivateStagingACandidateFacts } from "../../../lib/private-staging-rights-candidates.ts";
 import { parseAozoraSellableWorkFacts } from "../../../lib/aozora-rights-policy.ts";
 
 type Work = AozoraRightsCatalogWork;
@@ -55,6 +57,7 @@ type PublicWork = {
   textUrl: string;
   xhtmlUrl: string;
   sourceMetadata: Work["sourceMetadata"];
+  textStyle: Work["textStyle"];
 };
 
 function sampleItems<T>(items: T[], count: number): T[] {
@@ -170,6 +173,7 @@ function toPublicWork(work: Work): PublicWork {
     textUrl: work.textUrl,
     xhtmlUrl: work.xhtmlUrl,
     sourceMetadata: work.sourceMetadata,
+    textStyle: work.textStyle,
   };
 }
 
@@ -211,13 +215,17 @@ export async function GET(request: Request) {
     let resolved: { ready: boolean; works: Work[] };
     let privateIndexes: PrivateShelfIndexes | null = null;
     if (isPrivateDemoCatalogRequest(request)) {
-      const [catalog, moderationModule] = await Promise.all([
+      const [catalog, moderationModule, candidateScope] = await Promise.all([
         resolveAozoraRightsCatalog(),
         import("../../../lib/private-demo-moderation.ts"),
+        getPrivateStagingACandidateFacts(),
       ]);
       const moderation = await moderationModule.getPrivateDemoScopeState();
-      resolved = { ready: true, works: filterPrivateDemoCatalog(catalog.works, moderation, catalog.sha256) };
-      privateIndexes = privateShelfIndexes(resolved.works, `${catalog.sha256}:${moderation.revision}`);
+      resolved = { ready: true, works: filterPrivateStagingACandidateCatalog(catalog.works, candidateScope, moderation) };
+      const candidateScopeVersion = createHash("sha256")
+        .update(candidateScope.map((item) => `${item.workId}:${item.rightsFactsSha256}`).join("\n"))
+        .digest("hex");
+      privateIndexes = privateShelfIndexes(resolved.works, `${catalog.sha256}:${moderation.revision}:${candidateScopeVersion}`);
     } else {
       resolved = await loadSellableCatalog();
     }

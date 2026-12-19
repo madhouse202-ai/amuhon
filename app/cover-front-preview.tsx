@@ -57,7 +57,13 @@ export function CoverFrontPreview({ title, editor, coverStyle, coverColor, pageC
   const currentPreview = preview?.key === previewKey ? preview : null;
 
   return (
-    <div className={`relative aspect-[105/148] overflow-hidden rounded-sm bg-stone-200 shadow-md ${className}`} aria-busy={!currentPreview}>
+    <div
+      className={`relative aspect-[105/148] overflow-hidden rounded-sm bg-stone-200 shadow-md ${className}`}
+      aria-busy={!currentPreview}
+      data-cover-preview-ready={currentPreview?.url ? "true" : "false"}
+      data-cover-design={coverStyle}
+      data-cover-color={coverColor}
+    >
       {preview?.url ? (
         <Image src={preview.url} alt="実際の入稿用画像から切り出した表表紙" fill unoptimized sizes="(max-width: 640px) 64px, 88px" className="object-cover" />
       ) : (

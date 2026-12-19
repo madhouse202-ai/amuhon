@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { classifyAozoraCommercialRights } from "../lib/aozora-commercial-rights.ts";
 import { calculateAozoraRightsWorkFactsSha256 } from "../lib/aozora-rights-policy.ts";
-import { filterPrivateDemoCandidates, filterPrivateDemoCatalog, isPrivateDemoCatalogRequest, isPrivateDemoInitialAuthorId, isPrivateDemoWorkBlocked } from "../lib/private-demo-catalog.ts";
+import { filterPrivateDemoCandidates, filterPrivateDemoCatalog, filterPrivateStagingACandidateCatalog, isPrivateDemoCatalogRequest, isPrivateDemoInitialAuthorId, isPrivateDemoWorkBlocked } from "../lib/private-demo-catalog.ts";
 import { parsePrivateDemoModerationInput } from "../lib/private-demo-moderation-contract.ts";
 import { POST as createOrder } from "../app/api/orders/route.ts";
 import { POST as checkout } from "../app/api/orders/[id]/checkout/route.ts";
@@ -33,18 +33,43 @@ test("the owner-only cohort is exactly 30 unique valid author IDs", async () => 
   assert.ok(cohort.personIds.every((personId) => isPrivateDemoInitialAuthorId(personId)));
 });
 
-test("private candidates are frozen by source facts and author scope, independent of commercial approval", async () => {
+test("private candidates require frozen source facts, initial-author scope, and A classification", async () => {
   const work = JSON.parse(await readFile(new URL("./fixtures/private-demo-work.json", import.meta.url)));
+  assert.equal(classifyAozoraCommercialRights(work).classification, "A");
   assert.deepEqual(filterPrivateDemoCatalog([work]).map((w) => w.id), [work.id]);
   assert.deepEqual(filterPrivateDemoCatalog([{ ...work, title: "変更された作品名" }]), []);
   assert.deepEqual(filterPrivateDemoCatalog([{ ...work, workCopyrightFlags: ["あり"] }]), []);
   assert.deepEqual(filterPrivateDemoCatalog([{ ...work, id: "999999999" }]), []);
 
-  const testOnlyWork = { ...work, workCopyrightFlags: ["あり"] };
-  const candidateScope = [{ workId: testOnlyWork.id, factsSha256: calculateAozoraRightsWorkFactsSha256(testOnlyWork) }];
-  assert.equal(classifyAozoraCommercialRights(testOnlyWork).classification, "C");
-  assert.deepEqual(filterPrivateDemoCandidates([testOnlyWork], candidateScope, new Set(["000081"])), [testOnlyWork]);
-  assert.deepEqual(filterPrivateDemoCandidates([testOnlyWork], candidateScope, new Set(["000999"])), []);
+  const scopeFor = (candidate) => [{ workId: candidate.id, factsSha256: calculateAozoraRightsWorkFactsSha256(candidate) }];
+  assert.deepEqual(filterPrivateDemoCandidates([work], scopeFor(work), new Set(["000081"])), [work]);
+  assert.deepEqual(filterPrivateDemoCandidates([work], scopeFor(work), new Set(["000999"])), []);
+
+  const copyrightedWork = { ...work, workCopyrightFlags: ["あり"] };
+  assert.equal(classifyAozoraCommercialRights(copyrightedWork).classification, "C");
+  assert.deepEqual(filterPrivateDemoCandidates([copyrightedWork], scopeFor(copyrightedWork), new Set(["000081"])), []);
+
+  const unknownRightsWork = { ...work, workCopyrightFlags: [], missingWorkCopyrightFlagRows: 1 };
+  assert.equal(classifyAozoraCommercialRights(unknownRightsWork).classification, "B");
+  assert.deepEqual(filterPrivateDemoCandidates([unknownRightsWork], scopeFor(unknownRightsWork), new Set(["000081"])), []);
+});
+
+test("private staging A scope spans the ledger candidates and fails closed on stale facts or stops", async () => {
+  const work = JSON.parse(await readFile(new URL("./fixtures/private-demo-work.json", import.meta.url)));
+  const outsideInitial30 = {
+    ...work,
+    id: "880001",
+    author: "追加作家",
+    contributors: work.contributors.map((person) => ({ ...person, name: "追加作家", personIds: ["009999"] })),
+  };
+  const scopeFor = (candidate) => [{ workId: candidate.id, rightsFactsSha256: calculateAozoraRightsWorkFactsSha256(candidate) }];
+  assert.equal(isPrivateDemoInitialAuthorId("009999"), false);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([outsideInitial30], scopeFor(outsideInitial30)).map((item) => item.id), [outsideInitial30.id]);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([work], []), []);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([work], scopeFor(work).map((item) => ({ ...item, rightsFactsSha256: "f".repeat(64) }))), []);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([work], [...scopeFor(work), { ...scopeFor(work)[0], rightsFactsSha256: "e".repeat(64) }]), []);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([work], scopeFor(work), { revision: 1, blockedAuthorIds: [], blockedWorkIds: [work.id] }), []);
+  assert.deepEqual(filterPrivateStagingACandidateCatalog([outsideInitial30], scopeFor(outsideInitial30), { revision: 1, blockedAuthorIds: ["009999"], blockedWorkIds: [] }), []);
 });
 
 test("NG/restore decisions affect author and work scope without changing existing records", async () => {
@@ -60,7 +85,7 @@ test("NG/restore decisions affect author and work scope without changing existin
   assert.equal(parsePrivateDemoModerationInput({ scopeType: "work", subjectId: work.id, decision: "ng", reason: "ok", extra: true }), null);
 });
 
-test("private listing and order boundaries check moderation without changing public rights gates", async () => {
+test("private listing and order boundaries use the full staging A scope without changing public rights gates", async () => {
   const [worksRoute, flow, fixedOrder, fixedRoute, fixed120Route, adminRoute, moderationClient] = await Promise.all([
     readFile(new URL("../app/api/works/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/private-staging-order-flow.ts", import.meta.url), "utf8"),
@@ -70,11 +95,19 @@ test("private listing and order boundaries check moderation without changing pub
     readFile(new URL("../app/api/admin/private-demo-scope/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/admin/orders/private-demo-scope-moderation-client.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(worksRoute, /filterPrivateDemoCatalog\(catalog\.works, moderation, catalog\.sha256\)/u);
+  assert.match(worksRoute, /filterPrivateStagingACandidateCatalog\(catalog\.works, candidateScope, moderation\)/u);
+  assert.match(worksRoute, /getPrivateStagingACandidateFacts\(\)/u);
   assert.match(worksRoute, /resolved = await loadSellableCatalog\(\)/u);
-  assert.match(worksRoute, /privateShelfIndexes\(resolved\.works, `\$\{catalog\.sha256\}:\$\{moderation\.revision\}`\)/u);
+  assert.match(worksRoute, /privateShelfIndexes\(resolved\.works, `\$\{catalog\.sha256\}:\$\{moderation\.revision\}:\$\{candidateScopeVersion\}`\)/u);
   assert.match(flow, /selectedCandidates\.some\(\(work\) => isPrivateDemoWorkBlocked/u);
-  assert.match(flow, /currentWorks\.some\(\(work\) => isPrivateDemoWorkBlocked\(work!, moderation\)\)/u);
+  assert.match(flow, /getPrivateStagingACandidateFacts\(input\.book\.workIds\)/u);
+  assert.match(flow, /getPrivateStagingACandidateFacts\(row\.work_ids\)/u);
+  assert.match(flow, /candidateSetId: "aozora-rights-ledger-effective-a-current"/u);
+  assert.match(flow, /candidateMap\.get\(id\)/u);
+  assert.match(flow, /publicSaleDecision: "not_made"/u);
+  assert.match(flow, /commercialAuthorization: "none"/u);
+  assert.match(flow, /isPrivateDemoWorkBlocked\(work!, moderation\)/u);
+  assert.match(flow, /row\.work_ids\.some\(\(workId\) => \{/u);
   assert.match(flow, /expireOpenPrivateStagingCheckoutsForScope/u);
   assert.match(flow, /privateFlowRowMatchesScope/u);
   assert.match(fixedRoute, /assertPrivateDemoProfileNotBlocked\(PRIVATE_DEMO_28_PROFILE\)/u);

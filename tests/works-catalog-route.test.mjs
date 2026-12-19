@@ -27,7 +27,7 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     rows.push([`1${String(index).padStart(4, "0")}`, `作品${String(index).padStart(2, "0")}`, "あ作者", String(index), "著者", "あ", "さくしゃ", `あ作品${index}`, `あさくひん${index}`]);
   }
   rows.push(["9999", "桃太郎", "茂木", "一郎", "著者", "もぎ", "いちろう", "ももたろう", "ももたろう"]);
-  const header = ["作品ID", "作品名", "姓", "名", "人物ID", "役割フラグ", "姓読み", "名読み", "作品名読み", "ソート用読み", "作品著作権フラグ", "人物著作権フラグ", "図書カードURL", "テキストファイルURL", "XHTMLファイルURL"];
+  const header = ["作品ID", "作品名", "姓", "名", "人物ID", "役割フラグ", "姓読み", "名読み", "作品名読み", "ソート用読み", "作品著作権フラグ", "人物著作権フラグ", "図書カードURL", "テキストファイルURL", "XHTMLファイルURL", "文字遣い種別"];
   const csv = [
     header.map(csvCell).join(","),
     ...rows.map(([id, title, lastName, firstName, role, lastNameReading, firstNameReading, titleReading = "", sortReading = ""]) => {
@@ -38,6 +38,7 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
       `https://www.aozora.gr.jp/cards/${id}/card${id}.html`,
       `https://www.aozora.gr.jp/cards/${id}/files/${id}_0.txt`,
       `https://www.aozora.gr.jp/cards/${id}/files/${id}_0.html`,
+      id === "0008" ? "" : "新字新仮名",
       ].map(csvCell).join(",");
     }),
   ].join("\n");
@@ -97,6 +98,7 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     assert.equal(discovery.works.length, 24, "discovery sends only a bounded random shelf");
     assert.equal(new Set(discovery.works.map((work) => work.id)).size, discovery.works.length);
     assert.ok(discovery.works.every((work) => rows.some(([id]) => id === work.id)));
+    assert.ok(discovery.works.filter((work) => work.id !== "0008").every((work) => work.textStyle === "新字新仮名"));
     const unapprovedContributorWork = await GET(new Request("http://localhost/api/works?q=%E3%81%8A%E3%81%97%E3%81%A9%E3%82%8A"));
     assert.deepEqual((await unapprovedContributorWork.json()).works, [], "a work outside the approved single-author scope stays hidden");
 

@@ -55,6 +55,24 @@ test("buyer cover editing uses a screen-sized spread; print cover generation is 
   assert.doesNotMatch(cover, /import \{ createSpreadCoverPngBlob \} from/);
 });
 
+test("final cover page renders the selected design with the shared cover renderer", async () => {
+  const final = await source("../app/final/page.tsx");
+  const front = await source("../app/cover-front-preview.tsx");
+  const coverPageStart = final.indexOf("function CoverPage(");
+  const commonPageStart = final.indexOf("function VerticalPage(", coverPageStart);
+  const coverPage = coverPageStart >= 0 && commonPageStart > coverPageStart
+    ? final.slice(coverPageStart, commonPageStart)
+    : "";
+  assert.match(coverPage, /<CoverFrontPreview/u);
+  assert.match(coverPage, /title=\{data\.title\}/u);
+  assert.match(coverPage, /editor=\{data\.editor\}/u);
+  assert.match(coverPage, /coverStyle=\{data\.coverStyle\}/u);
+  assert.match(coverPage, /coverColor=\{data\.coverColor\}/u);
+  assert.match(coverPage, /pageCount=\{pageCount\}/u);
+  assert.match(coverPage, /data-selected-cover-style=\{data\.coverStyle\}/u);
+  assert.match(front, /data-cover-preview-ready=\{currentPreview\?\.url \? "true" : "false"\}/u);
+});
+
 test("cover preview is always available and survives title/editor edits without trusting a stale work list", async () => {
   const [cover, preview] = await Promise.all([
     source("../app/cover/page.tsx"),

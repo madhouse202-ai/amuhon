@@ -31,6 +31,18 @@ test("accepts a bounded Aozora snapshot and preserves work order", () => {
   assert.deepEqual(parsed?.book.works.map((work) => work.id), ["000015"]);
 });
 
+test("renderer preserves an official 文字遣い種別 and rejects unknown labels", () => {
+  const parsed = parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, works: [{ ...validInput.book.works[0], textStyle: "新字旧仮名" }] },
+  });
+  assert.equal(parsed?.book.works[0]?.textStyle, "新字旧仮名");
+  assert.equal(parseLocalOrderPdfRequest({
+    ...validInput,
+    book: { ...validInput.book, works: [{ ...validInput.book.works[0], textStyle: "旧字現代仮名" }] },
+  }), null);
+});
+
 test("renderer request preserves the botanical design and selected color", () => {
   const parsed = parseLocalOrderPdfRequest({
     ...validInput,

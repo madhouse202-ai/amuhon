@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   useEffect,
   useRef,
@@ -24,17 +25,23 @@ import {
 import { ensureNotoSerifJpLoaded } from "@/lib/noto-serif-jp-preview";
 import { CreationProgress } from "@/app/creation-progress";
 import { CoverFrontPreview } from "@/app/cover-front-preview";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 import { CURRENT_BODY_LAYOUT_VERSION, isSubmissionPageCount } from "@/lib/production";
 import {
   BODY_RUBY_ENABLED,
   CHARS_PER_COLUMN,
-  COLUMNS_PER_PAGE,
   calculateFinishedBookLayout,
   groupLayoutUnitsForRendering,
+  hasUnresolvedAozoraText,
+  padBodyColumnsForPage,
   SOURCE_WORKS_PER_PAGE,
-  splitTextIntoPages,
+  splitEditorNoteIntoPages,
+  splitAozoraTextIntoPages,
+  unitAdvanceEm,
   unitCharacterCount,
   type LayoutUnit,
+  type LatinWordMeasurement,
+  type LatinWordMeasurer,
   type TocEntry,
 } from "@/lib/book-layout";
 
@@ -59,6 +66,7 @@ const PAGE_HEIGHT = "148mm";
 
 const BODY_FONT_SIZE_PT = 8.5;
 const BODY_FONT_SIZE = `${BODY_FONT_SIZE_PT}pt`;
+const BODY_FONT_SIZE_PX = BODY_FONT_SIZE_PT * 96 / 72;
 const POINT_TO_MM = 25.4 / 72;
 const BODY_COLUMN_SAFETY_MM = 2;
 
@@ -80,6 +88,200 @@ const BODY_TOP_OFFSET = "10mm";
 function isIsolatedPdfRenderer(): boolean {
   return typeof window !== "undefined" &&
     (window as Window & { __AMUHON_PDF_RENDERER_V1__?: boolean }).__AMUHON_PDF_RENDERER_V1__ === true;
+}
+
+function collectLatinWords(works: readonly WorkText[], data: BookData): string[] {
+  const words = new Set<string>();
+  const collect: LatinWordMeasurer = (word) => {
+    words.add(word);
+    return 1;
+  };
+  for (const work of works) splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, collect);
+  if (data.editorNotes?.introduction) {
+    splitEditorNoteIntoPages(data.editorNotes.introduction, "はじめに", collect);
+  }
+  if (data.editorNotes?.closing) {
+    const heading = data.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき";
+    splitEditorNoteIntoPages(data.editorNotes.closing.text, heading, collect);
+  }
+  return [...words];
+}
+
+async function measureLatinWordsInRenderedFont(
+  words: readonly string[],
+  bodyTypography: FinalBodyTypography,
+): Promise<Record<string, LatinWordMeasurement>> {
+  await document.fonts.ready;
+  const host = document.createElement("div");
+  host.setAttribute("aria-hidden", "true");
+  host.lang = "ja";
+  host.style.cssText = "position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;contain:layout style;";
+
+  const probe = document.createElement("span");
+  probe.style.cssText = [
+    "position:absolute",
+    "display:block",
+    "writing-mode:horizontal-tb",
+    "text-orientation:mixed",
+    "inline-size:max-content",
+    "block-size:1em",
+    "box-sizing:border-box",
+    `font-family:${printFontFamily(bodyTypography)}`,
+    `font-size:${BODY_FONT_SIZE}`,
+    "font-weight:400",
+    "font-style:normal",
+    "line-height:1",
+    "letter-spacing:0",
+    "text-align:start",
+    "white-space:nowrap",
+    "padding:0",
+    "border:0",
+    "margin:0",
+  ].join(";");
+  host.append(probe);
+  document.body.append(host);
+
+  try {
+    const fontSizePx = Number.parseFloat(getComputedStyle(probe).fontSize);
+    if (!Number.isFinite(fontSizePx) || fontSizePx <= 0 || Math.abs(fontSizePx - BODY_FONT_SIZE_PX) > 0.1) {
+      throw new Error("latin_measure_font_size_mismatch");
+    }
+    const computed = getComputedStyle(probe);
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("latin_measure_canvas_unavailable");
+    const canvasFont = [computed.fontStyle, computed.fontWeight, computed.fontSize, computed.fontFamily].join(" ");
+    const inkRasterScale = 8;
+    const measurements: Record<string, LatinWordMeasurement> = {};
+    for (const word of words) {
+      probe.textContent = word;
+      const rect = probe.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(probe);
+      const textRect = range.getBoundingClientRect();
+      const blockSizePx = Number.parseFloat(computed.height);
+      const inlineAdvancePx = textRect.width;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.font = canvasFont;
+      context.textAlign = "left";
+      context.textBaseline = "alphabetic";
+      context.direction = "ltr";
+      const inkMetrics = context.measureText(word);
+      const canvasAdvancePx = inkMetrics.width;
+      if (!Number.isFinite(blockSizePx) || Math.abs(blockSizePx - fontSizePx) > 0.1 ||
+          !Number.isFinite(inlineAdvancePx) || inlineAdvancePx <= 0 ||
+          !Number.isFinite(rect.width) || Math.abs(rect.width - inlineAdvancePx) > 0.1) {
+        throw new Error("latin_measure_run_geometry_invalid");
+      }
+      if (!Number.isFinite(canvasAdvancePx) || Math.abs(canvasAdvancePx - inlineAdvancePx) > 0.25) {
+        throw new Error("latin_measure_canvas_advance_mismatch");
+      }
+      if (canvasAdvancePx > CHARS_PER_COLUMN * fontSizePx) {
+        throw new Error("latin_measure_run_overflow");
+      }
+      if (!Number.isFinite(inkMetrics.actualBoundingBoxLeft)) throw new Error("latin_measure_canvas_left_not_finite");
+      if (!Number.isFinite(inkMetrics.actualBoundingBoxRight)) throw new Error("latin_measure_canvas_right_not_finite");
+      if (inkMetrics.actualBoundingBoxRight <= 0) throw new Error("latin_measure_canvas_right_empty");
+      // Use the same loaded font at 8x resolution so the ink edge comes from
+      // painted pixels rather than a nominal glyph box that may overhang.
+      const rasterPaddingPx = fontSizePx * 2;
+      const rasterBaselinePx = fontSizePx * 2;
+      canvas.width = Math.ceil((canvasAdvancePx + rasterPaddingPx * 2) * inkRasterScale);
+      canvas.height = Math.ceil(fontSizePx * 4 * inkRasterScale);
+      context.setTransform(inkRasterScale, 0, 0, inkRasterScale, 0, 0);
+      context.font = canvasFont;
+      context.textAlign = "left";
+      context.textBaseline = "alphabetic";
+      context.direction = "ltr";
+      context.fillStyle = "#000";
+      context.fillText(word, rasterPaddingPx, rasterBaselinePx);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      let minInkX = Number.POSITIVE_INFINITY;
+      let maxInkX = -1;
+      for (let pixelIndex = 3; pixelIndex < pixels.data.length; pixelIndex += 4) {
+        if ((pixels.data[pixelIndex] ?? 0) < 24) continue;
+        const pixelX = ((pixelIndex >>> 2) % pixels.width);
+        minInkX = Math.min(minInkX, pixelX);
+        maxInkX = Math.max(maxInkX, pixelX);
+      }
+      if (!Number.isFinite(minInkX) || maxInkX < minInkX) {
+        throw new Error("latin_measure_canvas_ink_empty");
+      }
+      measurements[word] = {
+        advanceEm: inlineAdvancePx / fontSizePx,
+        leadingBearingEm: (minInkX / inkRasterScale - rasterPaddingPx) / fontSizePx,
+        trailingBearingEm: (rasterPaddingPx + canvasAdvancePx - (maxInkX + 1) / inkRasterScale) / fontSizePx,
+      };
+    }
+    return measurements;
+  } finally {
+    host.remove();
+  }
+}
+
+function inspectRenderedLatinWordSpacing(root: ParentNode = document): {
+  pairCount: number;
+  expectedGapPx: number;
+  minMeasuredGapPx: number;
+  maxMeasuredGapPx: number;
+  maxGapErrorPx: number;
+  maxRunWidthErrorPx: number;
+  passed: boolean;
+} {
+  let pairCount = 0;
+  let expectedGapPx = 0;
+  let minMeasuredGapPx = Number.POSITIVE_INFINITY;
+  let maxMeasuredGapPx = 0;
+  let maxGapErrorPx = 0;
+  let maxRunWidthErrorPx = 0;
+  for (const column of root.querySelectorAll<HTMLElement>(".body-content > div")) {
+    const fontSizePx = Number.parseFloat(getComputedStyle(column).fontSize);
+    const cells = [...column.querySelectorAll<HTMLElement>(":scope > .print-character-cell")];
+    for (let index = 0; index + 2 < cells.length; index += 1) {
+      const previous = cells[index];
+      const space = cells[index + 1];
+      const next = cells[index + 2];
+      if (!previous?.classList.contains("print-character-cell--latin-word") ||
+          !space?.classList.contains("print-character-cell--latin-word-space") ||
+          !next?.classList.contains("print-character-cell--latin-word")) continue;
+
+      const previousRange = document.createRange();
+      previousRange.selectNodeContents(previous);
+      const previousTextRect = previousRange.getBoundingClientRect();
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(next);
+      const nextTextRect = nextRange.getBoundingClientRect();
+      const spaceRect = space.getBoundingClientRect();
+      const previousCellRect = previous.getBoundingClientRect();
+      const nextCellRect = next.getBoundingClientRect();
+      const previousTrailingBearingEm = Number.parseFloat(previous.dataset.trailingBearingEm ?? "NaN");
+      const nextLeadingBearingEm = Number.parseFloat(next.dataset.leadingBearingEm ?? "NaN");
+      const layoutGapPx = nextCellRect.top - previousCellRect.bottom;
+      const measuredGapPx = layoutGapPx +
+        (previousTrailingBearingEm + nextLeadingBearingEm) * fontSizePx;
+      expectedGapPx = fontSizePx;
+      const previousWidthErrorPx = previousCellRect.height - previousTextRect.height;
+      const nextWidthErrorPx = nextCellRect.height - nextTextRect.height;
+      minMeasuredGapPx = Math.min(minMeasuredGapPx, measuredGapPx);
+      maxMeasuredGapPx = Math.max(maxMeasuredGapPx, measuredGapPx);
+      maxGapErrorPx = Math.max(
+        maxGapErrorPx,
+        Math.abs(measuredGapPx - expectedGapPx),
+        Math.abs(spaceRect.height - layoutGapPx),
+      );
+      maxRunWidthErrorPx = Math.max(maxRunWidthErrorPx, Math.abs(previousWidthErrorPx), Math.abs(nextWidthErrorPx));
+      pairCount += 1;
+    }
+  }
+  return {
+    pairCount,
+    expectedGapPx,
+    minMeasuredGapPx: pairCount > 0 ? minMeasuredGapPx : 0,
+    maxMeasuredGapPx,
+    maxGapErrorPx,
+    maxRunWidthErrorPx,
+    passed: maxGapErrorPx <= 0.25 && maxRunWidthErrorPx <= 0.25,
+  };
 }
 
 /* =========================================================
@@ -104,59 +306,33 @@ const ENABLE_RUBY = BODY_RUBY_ENABLED;
 
 function CoverPage({
   data,
+  pageCount,
 }: {
   data: BookData;
+  pageCount: number;
 }) {
-  const palette = {
-    red: { background: "#9e2f2f", foreground: "#fff8eb" },
-    blue: { background: "#315f8f", foreground: "#f7f4e9" },
-    green: { background: "#47704e", foreground: "#f7f4e9" },
-  }[data.coverColor];
-
   return (
     <div
       className={`print-page cover-page cover-page--${data.coverStyle}`}
+      data-selected-cover-style={data.coverStyle}
+      data-selected-cover-color={data.coverColor}
       style={{
         width: PAGE_WIDTH,
         height: PAGE_HEIGHT,
-        background: palette.background,
-        color: palette.foreground,
+        background: "#f3ead2",
         boxSizing: "border-box",
         position: "relative",
         overflow: "hidden",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontFamily: "serif",
       }}
     >
-      <div
-        className="cover-page__content"
-        style={{
-          textAlign: "center",
-          padding: "12mm",
-        }}
-      >
-        <div
-          style={{
-            fontSize: "20pt",
-            letterSpacing: "0.08em",
-            marginBottom: "12mm",
-          }}
-        >
-          {data.title}
-        </div>
-
-        <div
-          style={{
-            fontSize: "9pt",
-            color: "inherit",
-            opacity: 0.85,
-          }}
-        >
-          {data.editor}
-        </div>
-      </div>
+      <CoverFrontPreview
+        title={data.title}
+        editor={data.editor}
+        coverStyle={data.coverStyle}
+        coverColor={data.coverColor}
+        pageCount={pageCount}
+        className="absolute inset-0 h-full w-full rounded-none shadow-none"
+      />
     </div>
   );
 }
@@ -337,7 +513,7 @@ function TableOfContents({
               >
                 <span data-noto-inspection-kind={bodyTypography === "noto-serif-jp" ? "toc" : undefined}>
                   {title}
-                  {work?.author?.trim() ? `　${work.author.trim()}` : ""}
+                  {work?.author?.trim() ? `　${formatAozoraAuthorDisplayName(work.author).trim()}` : ""}
                   {"　"}
                 </span>
                 <span
@@ -366,28 +542,18 @@ function TableOfContents({
 
 function BodyPage({
   columns,
+  alignment = "start",
   pageNumber,
   bodyTypography,
   heading,
 }: {
   columns: LayoutUnit[][];
+  alignment?: "start" | "center";
   pageNumber: number;
   bodyTypography: FinalBodyTypography;
   heading?: string;
 }) {
-  const bodyColumnCapacity = COLUMNS_PER_PAGE - (heading ? 1 : 0);
-  const paddedColumns: Array<
-    LayoutUnit[] | null
-  > = [
-    ...columns,
-    ...Array(
-      Math.max(
-        0,
-        bodyColumnCapacity -
-          columns.length,
-      ),
-    ).fill(null),
-  ];
+  const paddedColumns = padBodyColumnsForPage(columns, alignment, Boolean(heading));
   const useCompactTextRuns = process.env.NODE_ENV === "development" ||
     process.env.AMUHON_PDF_RENDERER_INTERNAL_MODE === "true" ||
     isIsolatedPdfRenderer();
@@ -495,21 +661,43 @@ function BodyPage({
                   : column.map((unit, unitIndex) => ({
                     text: unit.text,
                     ...(unit.ruby ? { ruby: unit.ruby } : {}),
+                    ...(unit.orientation ? { orientation: unit.orientation } : {}),
+                    ...(unit.kind ? { kind: unit.kind } : {}),
+                    ...(unit.advanceEm !== undefined ? { advanceEm: unitAdvanceEm(unit) } : {}),
+                    ...(unit.leadingBearingEm !== undefined ? { leadingBearingEm: unit.leadingBearingEm } : {}),
+                    ...(unit.trailingBearingEm !== undefined ? { trailingBearingEm: unit.trailingBearingEm } : {}),
+                    ...(unit.gaijiImage ? { gaijiImage: unit.gaijiImage } : {}),
                     characterCount: unitCharacterCount(unit),
                     inlineOffset: column
                       .slice(0, unitIndex)
-                      .reduce((total, previous) => total + unitCharacterCount(previous), 0),
+                      .reduce((total, previous) => total + unitAdvanceEm(previous), 0),
                   }))).map((run, runIndex) => (
                     <span
                       key={runIndex}
-                      className="print-character-cell"
+                      className={`print-character-cell${run.orientation === "sideways" ? " print-character-cell--sideways" : ""}${run.kind === "latin-word" ? " print-character-cell--latin-word" : ""}${run.kind === "latin-word-space" ? " print-character-cell--latin-word-space" : ""}${run.kind === "tate-chu-yoko" ? " print-character-cell--tate-chu-yoko" : ""}${run.gaijiImage && (run.text === "⦅" || run.text === "⦆") ? " print-character-cell--vertical-double-bracket" : ""}`}
                       data-unit-character-count={run.characterCount}
+                      data-unit-advance-em={run.advanceEm ?? run.characterCount}
+                      data-unit-orientation={run.orientation}
+                      data-leading-bearing-em={run.kind === "latin-word" ? run.leadingBearingEm : undefined}
+                      data-trailing-bearing-em={run.kind === "latin-word" ? run.trailingBearingEm : undefined}
                       style={{
                         insetInlineStart: `${run.inlineOffset}em`,
-                        inlineSize: `${run.characterCount}em`,
+                        inlineSize: `${run.advanceEm ?? run.characterCount}em`,
                       }}
                     >
-                      {run.text}
+                      {run.gaijiImage ? (
+                        <Image
+                          className="print-character-cell__gaiji"
+                          src={run.gaijiImage.src}
+                          alt={run.text}
+                          aria-label={`${run.gaijiImage.alt} ${run.text}`}
+                          width={16}
+                          height={16}
+                          unoptimized
+                          loading="eager"
+                          draggable={false}
+                        />
+                      ) : run.text}
                       {run.ruby ? (
                         <span className="print-character-cell__ruby" aria-hidden="true">
                           {run.ruby}
@@ -542,7 +730,8 @@ function SourcePage({
   return (
     <section className="print-page print-sources-page relative" data-source-page="true" data-noto-inspection-kind={bodyTypography === "noto-serif-jp" ? "sources" : undefined} style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT, background: "#f8f3df", padding: "9mm 9mm 14mm", boxSizing: "border-box", fontFamily: printFontFamily(bodyTypography), color: "#28241f" }}>
       <h2 className="mb-3 border-b border-stone-400 pb-2 text-center text-[10pt] font-semibold">収録作品と出典</h2>
-      <p className="mb-2 text-[6.5pt] leading-[1.4]">本文・書誌情報：青空文庫公開カタログおよび各図書カード。</p>
+      <p className="mb-1 text-[6.5pt] leading-[1.4]">本文・書誌情報：青空文庫公開カタログおよび各図書カード。</p>
+      <p className="mb-2 text-[5.5pt] leading-[1.25] text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
       <ol className="space-y-2 text-[6.5pt] leading-[1.35]">
         {works.map((work, index) => {
           const metadata = work.sourceMetadata;
@@ -555,7 +744,7 @@ function SourcePage({
           })();
           return (
             <li key={`${work.id}-${index}`} className="break-words">
-              <p><span className="mr-1">{(pageIndex * 4) + index + 1}.</span><strong>{work.title}</strong> — {work.author || "著者情報なし"}</p>
+              <p><span className="mr-1">{(pageIndex * 4) + index + 1}.</span><strong>{work.title}</strong> — {formatAozoraAuthorDisplayName(work.author) || "著者情報なし"}</p>
               {contributors.length > 0 && <p>{contributors.map((person) => `${person.role}：${person.name}`).join("／")}</p>}
               {metadata && [metadata.firstPublication, metadata.baseText, metadata.basePublisher, metadata.inputter, metadata.proofreader].some(Boolean) && (
                 <p>{[
@@ -566,6 +755,7 @@ function SourcePage({
                   metadata.proofreader && `校正：${metadata.proofreader}`,
                 ].filter(Boolean).join("／")}</p>
               )}
+              {work.textStyle && <p>青空文庫の文字遣い種別：{work.textStyle}</p>}
               <p>青空文庫 作品ID {work.id}：{cardPath || "図書カード情報"}</p>
               {work.rightsNotice && (work.catalogRights
                 ? <p>青空文庫作成ファイル：{work.rightsNotice}</p>
@@ -652,6 +842,11 @@ export default function FinalPage() {
 
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [bodyTypography, setBodyTypography] = useState<FinalBodyTypography>("serif");
+  const [latinWordAdvances, setLatinWordAdvances] = useState<Record<string, LatinWordMeasurement> | null>(null);
+  const [latinSpacingValidation, setLatinSpacingValidation] = useState<ReturnType<typeof inspectRenderedLatinWordSpacing> | null>(null);
+  const [localProofPdfState, setLocalProofPdfState] = useState<"idle" | "rendering" | "saved" | "failed">("idle");
+  const [localProofPdfFailureCode, setLocalProofPdfFailureCode] = useState<string | null>(null);
+  const localProofPdfRequestRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const loadControllerRef = useRef<AbortController | null>(null);
   const previewSessionSnapshotRef = useRef<{
@@ -667,6 +862,8 @@ export default function FinalPage() {
     setLoading(true);
     setError("");
     setWorks([]);
+    setLatinWordAdvances(null);
+    setLatinSpacingValidation(null);
     setProgress({ completed: 0, total: book.works.length });
 
     const results: WorkText[] = [];
@@ -826,12 +1023,49 @@ export default function FinalPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (loading || !data || works.length === 0 || works.some((work) => work.error)) return;
+    let active = true;
+    void (async () => {
+      try {
+        const words = collectLatinWords(works, data);
+        const advances = await measureLatinWordsInRenderedFont(words, bodyTypography);
+        if (active) setLatinWordAdvances(advances);
+    } catch (error) {
+      if (active) {
+        const diagnosticCode = error instanceof Error ? error.message : "latin_measure_unknown";
+        setError(`欧文の描画幅を確認できません。文字間隔を推測せず、印刷用データの作成を停止しました。 (${diagnosticCode})`);
+      }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loading, data, works, bodyTypography]);
+
+  useEffect(() => {
+    if (loading || !data || !latinWordAdvances || works.length === 0) return;
+    let active = true;
+    const frame = window.requestAnimationFrame(() => {
+      if (active) setLatinSpacingValidation(inspectRenderedLatinWordSpacing());
+    });
+    return () => {
+      active = false;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [loading, data, works, bodyTypography, latinWordAdvances]);
+
   const retryFailedWorks = async () => {
     if (!data || loading) return;
     await loadWorks(data);
   };
 
-  const canPrint = Boolean(data && !loading && !error && works.length > 0 &&
+  const measureLatinWord: LatinWordMeasurer = (word) => latinWordAdvances?.[word];
+  const hasTextCompositionIssue = works.some((work) => !work.error && work.text.trim().length > 0 &&
+    hasUnresolvedAozoraText(splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord)));
+  const hasLatinSpacingIssue = latinSpacingValidation !== null && !latinSpacingValidation.passed;
+  const latinSpacingReady = latinSpacingValidation?.passed === true;
+  const canPrint = Boolean(data && !loading && !error && !hasTextCompositionIssue && latinSpacingReady && works.length > 0 &&
     works.every((work) => !work.error && work.text.trim().length > 0));
 
   const openSpreadCover = () => {
@@ -910,28 +1144,62 @@ export default function FinalPage() {
     return null;
   }
 
+  if (!latinWordAdvances) {
+    return (
+      <main style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#eee", fontFamily: "sans-serif" }}>
+        <div>欧文の描画幅を実測しています……</div>
+      </main>
+    );
+  }
+
+  const layoutVersion = data.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
+  let workPageCounts = works.map((work) => splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord).length);
+  let finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord);
+  let workPageData: Array<{ work: WorkText; pages: ReturnType<typeof splitAozoraTextIntoPages> }> = [];
+  let layoutConverged = false;
+
+  // Page parity annotations can add a blank leaf, which in turn changes the
+  // following work's starting page and TOC pagination. Resolve that small
+  // dependency loop before rendering so estimate, TOC, preview, and PDF agree.
+  for (let iteration = 0; iteration < works.length + 12; iteration += 1) {
+    if (!finishedLayout) break;
+    const nextData = works.map((work, workIndex) => {
+      const titlePageNumber = finishedLayout!.tocLayout.pageNumbers[workIndex] ?? 1;
+      return {
+        work,
+        pages: splitAozoraTextIntoPages(work.text, titlePageNumber + 1, BODY_RUBY_ENABLED, measureLatinWord),
+      };
+    });
+    const nextCounts = nextData.map((item) => item.pages.length);
+    if (nextCounts.every((count, index) => count === workPageCounts[index])) {
+      workPageData = nextData;
+      layoutConverged = true;
+      break;
+    }
+    workPageCounts = nextCounts;
+    finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord);
+  }
+
+  if (!finishedLayout || !layoutConverged) {
+    throw new Error("Finished book page layout could not be calculated.");
+  }
+  const tocLayout = finishedLayout.tocLayout;
+  const tocPageCount = tocLayout.pages.length;
+  const tocPageNumbers = tocLayout.pageNumbers;
+  const currentPageNumber = finishedLayout.firstSourcePageNumber;
+
   /* =======================================================
      ページ生成
   ======================================================= */
 
-  const bodyPages: ReactNode[] =
-    [];
+  const bodyPages: ReactNode[] = [];
 
-  /*
-   * 1. 表紙
-   */
-
+  /* 1. 表紙 */
   bodyPages.push(
-    <CoverPage
-      key="cover"
-      data={data}
-    />,
+    <CoverPage key="cover" data={data} pageCount={finishedLayout.totalPageCount} />,
   );
 
-  /*
-   * 2. 本全体のタイトルページ
-   */
-
+  /* 2. 本全体のタイトルページ */
   bodyPages.push(
     <TitlePage
       key="book-title"
@@ -941,33 +1209,6 @@ export default function FinalPage() {
       bodyTypography={bodyTypography}
     />,
   );
-
-  /*
-   * 各作品の本文ページを計算
-   */
-
-  const workPageData =
-    works.map((work) => {
-      const pages =
-        splitTextIntoPages(
-          work.text,
-        );
-
-      return {
-        work,
-        pages,
-      };
-    });
-
-  const layoutVersion = data.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
-  const finishedLayout = calculateFinishedBookLayout(works, workPageData.map((item) => item.pages.length), layoutVersion, data.editorNotes);
-  if (!finishedLayout) {
-    throw new Error("Finished book page layout could not be calculated.");
-  }
-  const tocLayout = finishedLayout.tocLayout;
-  const tocPageCount = tocLayout.pages.length;
-  const tocPageNumbers = tocLayout.pageNumbers;
-  const currentPageNumber = finishedLayout.firstSourcePageNumber;
 
   /*
    * 3. 目次
@@ -1025,7 +1266,7 @@ export default function FinalPage() {
           item.work.title
         }
         author={
-          item.work.author
+          formatAozoraAuthorDisplayName(item.work.author)
         }
         pageNumber={
           tocPageNumbers[
@@ -1049,11 +1290,8 @@ export default function FinalPage() {
       bodyPages.push(
         <BodyPage
           key={`${item.work.id}-body-${pageIndex}`}
-          columns={
-            item.pages[
-              pageIndex
-            ]
-          }
+          columns={item.pages[pageIndex].columns}
+          alignment={item.pages[pageIndex].alignment}
           pageNumber={
             tocPageNumbers[
               workIndex
@@ -1150,6 +1388,66 @@ export default function FinalPage() {
     throw new Error("Rendered page count does not match the calculated finished-book layout.");
   }
   const submissionPageCountValid = isSubmissionPageCount(submissionPageCount, layoutVersion);
+  const createLocalProofPdf = async () => {
+    if (!data || !canPrint || !submissionPageCountValid || localProofPdfRequestRef.current) return;
+    localProofPdfRequestRef.current = true;
+    setLocalProofPdfState("rendering");
+    setLocalProofPdfFailureCode(null);
+    try {
+      const response = await fetch("/api/dev/final-preview-pdf", {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "omit",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          book: data,
+          bodyPdfPageCount: submissionPageCount,
+          bodyTypography,
+          works: works.map(({ id, title, author, text }) => ({ id, title, author, text })),
+        }),
+      });
+      if (!response.ok) {
+        let diagnosticCode = "PDF_RENDER_UNKNOWN_FAILURE";
+        try {
+          const body: unknown = await response.json();
+          if (body && typeof body === "object" && "diagnosticCode" in body &&
+            typeof body.diagnosticCode === "string" && /^[A-Z0-9_]{1,64}$/u.test(body.diagnosticCode)) {
+            diagnosticCode = body.diagnosticCode;
+          }
+        } catch {
+          // The local endpoint may return a framework error page. Never surface its contents.
+        }
+        setLocalProofPdfFailureCode(`HTTP ${response.status} · ${diagnosticCode}`);
+        throw new Error("proof_pdf_http_failure");
+      }
+      if (Number(response.headers.get("X-Body-Pdf-Page-Count")) !== submissionPageCount) {
+        setLocalProofPdfFailureCode("PDF_PAGE_COUNT_MISMATCH");
+        throw new Error("proof_pdf_page_count_mismatch");
+      }
+      const pdf = await response.blob();
+      if (pdf.type !== "application/pdf") {
+        setLocalProofPdfFailureCode("PDF_CONTENT_TYPE_MISMATCH");
+        throw new Error("proof_pdf_content_type_failed");
+      }
+
+      const objectUrl = URL.createObjectURL(pdf);
+      const link = document.createElement("a");
+      const timestamp = new Date().toISOString().replace(/[:.]/gu, "-");
+      link.href = objectUrl;
+      link.download = `amuhon-final-proof-${timestamp}.pdf`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 30_000);
+      setLocalProofPdfState("saved");
+    } catch {
+      setLocalProofPdfFailureCode((current) => current ?? "CLIENT_GENERATION_FAILURE");
+      setLocalProofPdfState("failed");
+    } finally {
+      localProofPdfRequestRef.current = false;
+    }
+  };
   const coverSummaryPalette = {
     red: { background: "#9e2f2f", foreground: "#fff8eb", label: "赤" },
     blue: { background: "#315f8f", foreground: "#f7f4e9", label: "青" },
@@ -1164,7 +1462,16 @@ export default function FinalPage() {
     <>
       <main
         className="print-root"
-        data-final-layout-ready={canPrint ? "true" : "false"}
+        data-final-layout-ready={canPrint && latinSpacingReady ? "true" : "false"}
+        data-latin-measurement-ready="true"
+        data-latin-spacing-validated={latinSpacingReady ? "true" : "false"}
+        data-latin-spacing-pair-count={latinSpacingValidation?.pairCount ?? "pending"}
+        data-latin-spacing-expected-gap-px={latinSpacingValidation?.expectedGapPx ?? "pending"}
+        data-latin-spacing-min-gap-px={latinSpacingValidation?.minMeasuredGapPx ?? "pending"}
+        data-latin-spacing-max-gap-px={latinSpacingValidation?.maxMeasuredGapPx ?? "pending"}
+        data-latin-spacing-max-gap-error-px={latinSpacingValidation?.maxGapErrorPx ?? "pending"}
+        data-latin-spacing-max-run-width-error-px={latinSpacingValidation?.maxRunWidthErrorPx ?? "pending"}
+        data-print-blocked={hasTextCompositionIssue ? "true" : undefined}
         data-submission-page-count={submissionPageCount}
         style={{
           minHeight: "100vh",
@@ -1184,6 +1491,9 @@ export default function FinalPage() {
           <h1 className="text-2xl font-bold">本の完成を確認</h1>
           <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。価格は入稿ファイルの検証後にサーバーで確定します。</p>
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
+          <p className="mt-4 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
+          {hasTextCompositionIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">一部の外字を確認できないか、欧文の一語が本文列の幅を超えています。未確認の字形を印刷に進めないため、注文と印刷を停止しました。</p>}
+          {hasLatinSpacingIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">欧文の語間を実際の描画位置で1emと確認できませんでした。印刷用データの作成を停止しました。</p>}
           {canPrint && (
             <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-label="完成した本の内容">
               <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -1194,6 +1504,11 @@ export default function FinalPage() {
                     <p className="text-stone-500">仕上がりページ数</p>
                     <p className="mt-1 text-lg font-bold">{submissionPageCount}ページ</p>
                     <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付を含む、実際の組版結果です。</p>
+                    {process.env.NODE_ENV === "development" && latinSpacingReady && latinSpacingValidation ? (
+                      <p className="mt-1 text-xs leading-5 text-stone-500" data-testid="latin-spacing-measurement">
+                        欧文の実測 {latinSpacingValidation.pairCount}箇所、語間 {Number(latinSpacingValidation.minMeasuredGapPx ?? 0).toFixed(3)}–{Number(latinSpacingValidation.maxMeasuredGapPx ?? 0).toFixed(3)}px、目標1em {Number(latinSpacingValidation.expectedGapPx ?? 0).toFixed(3)}px、不一致最大 {Number(latinSpacingValidation.maxGapErrorPx ?? 0).toFixed(3)}px、語幅差 {Number(latinSpacingValidation.maxRunWidthErrorPx ?? 0).toFixed(3)}px
+                      </p>
+                    ) : null}
                   </div>
                 </div>
                   <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white p-3 sm:w-64 sm:flex-col sm:items-start">
@@ -1221,7 +1536,7 @@ export default function FinalPage() {
                 <ol className="mt-2 max-h-40 space-y-1 overflow-y-auto text-sm text-stone-700">
                   {data.works.map((work, index) => (
                     <li className="break-words" key={`${work.id}-${index}`}>
-                      <span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {work.author || "作者情報なし"}
+                      <span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}
                     </li>
                   ))}
                 </ol>
@@ -1257,6 +1572,21 @@ export default function FinalPage() {
             </div>
           )}
           {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">{process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" ? "本人限定テストでは印刷データをローカルの隔離先に保存し、運営画面から取得できます。発送は行いません。" : "印刷用データはブラウザーへ渡しません。ご注文後に製造用データを生成し、管理された保管先へ保存します。"}</p>}
+          {canPrint && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && (
+            <section className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3" aria-label="開発用の確認PDF">
+              <button
+                className="min-h-10 rounded border border-stone-400 bg-white px-3 py-2 text-sm font-medium text-stone-800 disabled:cursor-wait disabled:opacity-60"
+                type="button"
+                onClick={createLocalProofPdf}
+                disabled={localProofPdfState === "rendering" || !submissionPageCountValid}
+              >
+                {localProofPdfState === "rendering" ? "確認用PDFを検証中…" : "ローカル確認PDFを生成（開発専用）"}
+              </button>
+              <p className="mt-2 text-xs text-stone-600">現在の下書きと同じ本文・組版を使います。注文・決済・通知には接続しません。</p>
+              {localProofPdfState === "saved" && <p className="mt-2 text-sm text-emerald-800" role="status">確認用PDFを保存しました。</p>}
+              {localProofPdfState === "failed" && <p className="mt-2 text-sm text-red-800" role="alert">確認用PDFの検証に失敗しました。本文や未対応外字は変更していません。診断：{localProofPdfFailureCode ?? "CLIENT_GENERATION_FAILURE"}</p>}
+            </section>
+          )}
           {canPrint && !submissionPageCountValid && (
             <p role="alert" className="mt-4 text-red-800">
               現在のページ数では製本用データを準備できません。作品を追加・削除してページ数を調整してください。

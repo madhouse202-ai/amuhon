@@ -8,6 +8,7 @@ import { CreationProgress } from "@/app/creation-progress";
 import { DraftSaveStatus } from "@/app/draft-save-status";
 import { useBookDraftAutosave } from "@/lib/use-book-draft-autosave";
 import { calculateFinishedBookLayout } from "@/lib/book-layout";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 import { editorNotesCodepointCount, parseEditorNotes, type EditorNotesV1 } from "@/lib/editor-notes";
 import type { DraftSaveState } from "@/lib/use-book-draft-autosave";
 
@@ -346,7 +347,8 @@ function SelectedBookPanel({
               <li key={work.id} className="rounded-xl bg-stone-50 p-3">
                 <div className="min-w-0">
                   <p className="break-words text-sm font-medium"><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title}</p>
-                  <p className="mt-1 break-words text-xs text-stone-600">{work.author || "作者情報なし"}</p>
+                  <p className="mt-1 break-words text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
+                  <p className="mt-1 text-xs text-stone-500">青空文庫の文字遣い種別：{work.textStyle ?? "不明"}</p>
                   <p className="mt-1 text-xs text-stone-600">
                     {estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
                     {estimatedBodyPages === null && (estimate.status === "error" || estimate.status === "ready") && <button type="button" onClick={() => onRetry(work)} className="ml-2 min-h-8 underline underline-offset-2">再計算</button>}
@@ -398,7 +400,8 @@ function WorkChoiceCard({
     <article className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm sm:flex-row sm:items-center">
       <div className="min-w-0">
         <h3 className="break-words text-xl font-bold">{work.title}</h3>
-        <p className="mt-1 text-stone-600">{work.author || "作者情報なし"}</p>
+        <p className="mt-1 text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
+        <p className="mt-1 text-xs text-stone-500">青空文庫の文字遣い種別：{work.textStyle ?? "不明"}</p>
         <button type="button" onClick={(event) => onDetails(work, event.currentTarget)} className="mt-2 min-h-11 text-left text-sm font-medium underline underline-offset-4">作品の詳細を見る</button>
         {cardUrl && (
           <a className="mt-2 inline-flex min-h-11 items-center text-sm underline underline-offset-4" href={cardUrl} target="_blank" rel="noopener noreferrer">
@@ -711,6 +714,7 @@ export default function CreatePage() {
           xhtmlUrl: work.xhtmlUrl,
           contributors: work.contributors?.map(({ name, role }) => ({ name, role })) ?? [],
           sourceMetadata: work.sourceMetadata,
+          textStyle: work.textStyle,
         },
       ]);
     }
@@ -926,7 +930,8 @@ export default function CreatePage() {
                             {row.map((work, index) => {
                               const style = spineStyle(work, index + rowIndex * row.length);
                               const selected = isSelected(work.id);
-                              const authorLength = Array.from(work.author).length;
+                              const displayAuthor = formatAozoraAuthorDisplayName(work.author);
+                              const authorLength = Array.from(displayAuthor).length;
                               const authorFontSize = Math.max(8, 10 - Math.floor(Math.max(0, authorLength - 5) / 2));
                               const authorMaxHeight = Math.min(style.height * 0.44, Math.max(40, authorLength * authorFontSize) + 4);
                               const titleLength = Array.from(work.title).length;
@@ -937,7 +942,7 @@ export default function CreatePage() {
                                   key={work.id}
                                   type="button"
                                   onClick={(event) => showWorkDetails(work, event.currentTarget)}
-                                  aria-label={`${work.title}、${work.author || "作者情報なし"}${selected ? "、本に追加済み" : ""}。作品の詳細を開く`}
+                                  aria-label={`${work.title}、${displayAuthor || "作者情報なし"}${selected ? "、本に追加済み" : ""}。作品の詳細を開く`}
                                   aria-pressed={selected}
                                   className="relative flex shrink-0 items-start justify-center overflow-hidden rounded-t-md border-x border-t border-black/20 px-2 pb-16 pt-3 text-left text-[#fff8e9] shadow-[2px_2px_5px_rgba(36,24,13,.28)] transition hover:-translate-y-1 hover:brightness-110 focus-visible:z-10 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
                                   style={{ backgroundColor: style.backgroundColor, height: style.height, width: style.width }}
@@ -945,7 +950,7 @@ export default function CreatePage() {
                                   <span aria-hidden="true" className="absolute inset-y-0 left-1 w-px bg-white/20" />
                                   {selected && <span aria-hidden="true" className="absolute left-1 top-1 grid size-5 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
                                   <span aria-hidden="true" className="overflow-hidden text-ellipsis whitespace-nowrap text-center font-semibold leading-5 [text-orientation:upright] [writing-mode:vertical-rl]" style={{ maxHeight: titleMaxHeight, fontSize: titleFontSize }} title={work.title}>{work.title}</span>
-                                  <span aria-hidden="true" className="absolute bottom-1 right-1 overflow-hidden text-ellipsis whitespace-nowrap leading-3 [text-orientation:upright] [writing-mode:vertical-rl]" title={work.author} style={{ maxHeight: authorMaxHeight, fontSize: authorFontSize }}>{work.author}</span>
+                                  <span aria-hidden="true" className="absolute bottom-1 right-1 overflow-hidden text-ellipsis whitespace-nowrap leading-3 [text-orientation:upright] [writing-mode:vertical-rl]" title={displayAuthor} style={{ maxHeight: authorMaxHeight, fontSize: authorFontSize }}>{displayAuthor}</span>
                                 </button>
                               );
                             })}
@@ -979,7 +984,7 @@ export default function CreatePage() {
                             void requestAuthorWorks(shelf.personId);
                           }}
                           className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:bg-stone-50"
-                        ><span className="min-w-0"><strong className="block break-words">{shelf.author}</strong><span className="mt-1 block text-sm text-stone-600">{shelf.workCount}作品 · {shelf.sampleTitles.slice(0, 2).join("・")}</span></span><span aria-hidden="true" className="text-xl">›</span></button>
+                        ><span className="min-w-0"><strong className="block break-words">{formatAozoraAuthorDisplayName(shelf.author)}</strong><span className="mt-1 block text-sm text-stone-600">{shelf.workCount}作品 · {shelf.sampleTitles.slice(0, 2).join("・")}</span></span><span aria-hidden="true" className="text-xl">›</span></button>
                     ))}
                     </div>
                     </>
@@ -1008,7 +1013,7 @@ export default function CreatePage() {
               {shelfMode === "author-works" && (
                 <div className="mt-5">
                   <button type="button" onClick={() => { authorRequestIdRef.current += 1; setIsLoadingAuthorWorks(false); setShelfMode("authors"); }} className="min-h-11 underline underline-offset-4">作家の棚へ戻る</button>
-                  <h3 ref={authorWorksHeadingRef} tabIndex={-1} className="mt-3 scroll-mt-20 break-words text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">{activeAuthor}</h3>
+                  <h3 ref={authorWorksHeadingRef} tabIndex={-1} className="mt-3 scroll-mt-20 break-words text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">{formatAozoraAuthorDisplayName(activeAuthor)}</h3>
                   {isLoadingAuthorWorks && <p className="mt-4 text-stone-600" role="status">作品を読み込んでいます…</p>}
                   {authorError && (
                     <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-5 text-red-900" role="alert">
@@ -1119,7 +1124,8 @@ export default function CreatePage() {
               <div className="min-w-0">
                 <p className="text-sm text-stone-500">青空文庫の作品</p>
                 <h2 id="work-detail-title" className="mt-1 break-words text-2xl font-bold">{detailWork.title}</h2>
-                <p className="mt-2 break-words text-stone-700">著者：{detailWork.author || "カタログに著者情報がありません"}</p>
+                <p className="mt-2 break-words text-stone-700">著者：{formatAozoraAuthorDisplayName(detailWork.author) || "カタログに著者情報がありません"}</p>
+                <p className="mt-2 text-sm text-stone-600">青空文庫の文字遣い種別：{detailWork.textStyle ?? "不明"}</p>
               </div>
               <button type="button" autoFocus onClick={closeWorkDetails} aria-label="作品詳細を閉じる" className="grid size-11 shrink-0 place-items-center rounded-full border border-stone-300 text-2xl leading-none hover:bg-stone-100">×</button>
             </div>

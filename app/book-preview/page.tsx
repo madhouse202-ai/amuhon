@@ -7,6 +7,7 @@ import {
   defaultBookData,
   loadBookData,
 } from "@/lib/book";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 
 type PreviewPage =
   | {
@@ -477,7 +478,7 @@ export default function BookPreviewPage() {
 
                           <p className="mt-2 text-xs text-stone-400">
                             {
-                              currentPage.author
+                              formatAozoraAuthorDisplayName(currentPage.author)
                             }
                           </p>
                         </div>

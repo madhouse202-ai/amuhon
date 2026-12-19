@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 export { AOZORA_URL_VALIDATION_VERSION } from "./aozora-classification-runtime.ts";
 import JSZip from "jszip";
-import type { BookWork, CatalogSourceMetadata } from "./book.ts";
+import { AOZORA_TEXT_STYLES, type BookWork, type CatalogSourceMetadata } from "./book.ts";
 
 const CATALOG_URL = "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip";
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024;
@@ -174,6 +174,7 @@ function buildCatalog(csvText: string): Map<string, AozoraRightsCatalogWork> {
     titleReading: find("作品名読み", "作品名よみ"),
     sortReading: find("ソート用読み", "ソート用よみ"),
     workCopyright: find("作品著作権フラグ"),
+    textStyle: find("文字遣い種別"),
     personId: find("人物ID", "人物ＩＤ"),
     personCopyright: find("人物著作権フラグ"),
     firstPublication: find("初出"),
@@ -188,6 +189,7 @@ function buildCatalog(csvText: string): Map<string, AozoraRightsCatalogWork> {
 
   const works = new Map<string, AozoraRightsCatalogWork>();
   const metadataValues = new Map<string, Record<keyof CatalogSourceMetadata, Set<string>>>();
+  const textStyleValues = new Map<string, Set<string>>();
   for (const columns of rows.slice(1)) {
     if (columns.length === 1 && !columns[0].trim()) continue;
     const id = columns[indexes.id]?.trim() ?? "";
@@ -247,6 +249,20 @@ function buildCatalog(csvText: string): Map<string, AozoraRightsCatalogWork> {
     else if (work.sortReading && sortReading && work.sortReading !== sortReading && !work.catalogIssues.includes("sort_reading_conflict")) {
       work.catalogIssues.push("sort_reading_conflict");
     }
+    const textStyle = indexes.textStyle < 0 ? "" : columns[indexes.textStyle]?.trim() ?? "";
+    if (textStyle) {
+      let knownStyles = textStyleValues.get(id);
+      if (!knownStyles) {
+        knownStyles = new Set();
+        textStyleValues.set(id, knownStyles);
+      }
+      knownStyles.add(textStyle);
+      if (knownStyles.size === 1 && AOZORA_TEXT_STYLES.some((style) => style === textStyle)) {
+        work.textStyle = textStyle as BookWork["textStyle"];
+      } else {
+        delete work.textStyle;
+      }
+    }
     const metadata: CatalogSourceMetadata = {
       firstPublication: indexes.firstPublication < 0 ? "" : columns[indexes.firstPublication]?.trim() ?? "",
       baseText: indexes.baseText < 0 ? "" : columns[indexes.baseText]?.trim() ?? "",
@@ -282,6 +298,7 @@ function buildCatalog(csvText: string): Map<string, AozoraRightsCatalogWork> {
     }
   }
   for (const [id, work] of works) {
+    if ((textStyleValues.get(id)?.size ?? 0) !== 1) delete work.textStyle;
     const knownValues = metadataValues.get(id);
     if (knownValues) {
       work.sourceMetadataConflicts = (Object.keys(knownValues) as Array<keyof CatalogSourceMetadata>)

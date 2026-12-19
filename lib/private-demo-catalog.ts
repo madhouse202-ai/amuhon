@@ -1,6 +1,7 @@
 import scope from "../data/private-demo-scope-20261209.json" with { type: "json" };
 import initial30 from "../data/aozora-author-cohort-initial-30-ids-v1.json" with { type: "json" };
 import { normalizeAozoraPersonId } from "./aozora-author-search.ts";
+import { classifyAozoraCommercialRights } from "./aozora-commercial-rights.ts";
 import { calculateAozoraRightsWorkFactsSha256 } from "./aozora-rights-policy.ts";
 import type { AozoraRightsCatalogWork } from "./aozora-edition.ts";
 
@@ -37,6 +38,8 @@ let cachedCandidates: { catalogSha256: string; works: AozoraRightsCatalogWork[] 
 
 export type PrivateDemoCandidateScopeMember = { workId: string; factsSha256: string };
 
+export type PrivateStagingRightsCandidate = { workId: string; rightsFactsSha256: string };
+
 function workAuthorIds(work: AozoraRightsCatalogWork): string[] {
   return work.contributors
     .filter((contributor) => AUTHOR_ROLES.has(contributor.role))
@@ -59,13 +62,40 @@ export function filterPrivateDemoCandidates(
   return catalog.filter((work) => {
     const expectedFacts = candidateFacts.get(work.id);
     if (!expectedFacts || calculateAozoraRightsWorkFactsSha256(work) !== expectedFacts) return false;
+    if (classifyAozoraCommercialRights(work).classification !== "A") return false;
     return workAuthorIds(work).some((id) => initialAuthorIds.has(id));
   });
 }
 
-/** Build the private test catalog from the frozen work facts and the initial 30 authors.
- * Commercial rights classification is intentionally not used as a test-scope decision.
+/**
+ * The current staging rights-ledger RPC is authoritative for effective class A.
+ * This filter only joins those current ledger facts to the local official catalog,
+ * then applies the existing private-test NG controls. It intentionally does not
+ * require formal commercial approval or publication status.
  */
+export function filterPrivateStagingACandidateCatalog(
+  catalog: AozoraRightsCatalogWork[],
+  candidateScope: readonly PrivateStagingRightsCandidate[],
+  moderation: PrivateDemoScopeState = EMPTY_PRIVATE_DEMO_SCOPE_STATE,
+): AozoraRightsCatalogWork[] {
+  const candidateFacts = new Map<string, string>();
+  const ambiguousIds = new Set<string>();
+  for (const item of candidateScope) {
+    if (!/^\d{1,12}$/u.test(item.workId) || !/^[a-f0-9]{64}$/u.test(item.rightsFactsSha256)) continue;
+    const previous = candidateFacts.get(item.workId);
+    if (previous && previous !== item.rightsFactsSha256) ambiguousIds.add(item.workId);
+    else candidateFacts.set(item.workId, item.rightsFactsSha256);
+  }
+  for (const workId of ambiguousIds) candidateFacts.delete(workId);
+
+  return catalog.filter((work) => {
+    const expectedFacts = candidateFacts.get(work.id);
+    if (!expectedFacts || calculateAozoraRightsWorkFactsSha256(work) !== expectedFacts) return false;
+    return !isPrivateDemoWorkBlocked(work, moderation);
+  });
+}
+
+/** Build the private test catalog from frozen work facts, A candidates, and the initial 30 authors. */
 export function getPrivateDemoCandidateCatalog(
   catalog: AozoraRightsCatalogWork[],
   catalogSha256?: string,

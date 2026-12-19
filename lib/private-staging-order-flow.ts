@@ -7,12 +7,14 @@ import { join } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { classifyAozoraCommercialRights, createAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights.ts";
 import { normalizeAozoraPersonId } from "./aozora-author-search.ts";
-import { resolveAozoraRightsCatalog, resolveAozoraWorkEditionsWithCatalog } from "./aozora-edition.ts";
+import { resolveAozoraRightsCatalog, resolveAozoraWorkEditionsWithCatalog, type AozoraRightsCatalogWork } from "./aozora-edition.ts";
 import type { BookData, BookWork, CoverColor, CoverStyle } from "./book.ts";
 import { CURRENT_ORDER_PRICE_VERSION, quoteOrderPrice } from "./order-pricing.ts";
 import { MAX_ORDER_ASSET_BYTES, MAX_ORDER_UPLOAD_BODY_BYTES, assertDeclaredPdfPageCount, validateBodyPdf, validateCoverPng } from "./order-assets.ts";
+import { calculateAozoraRightsWorkFactsSha256 } from "./aozora-rights-policy.ts";
 import { calculateCoverLayout, CURRENT_BODY_LAYOUT_VERSION } from "./production.ts";
-import { getPrivateDemoCandidateCatalog, isPrivateDemoWorkBlocked, PRIVATE_DEMO_TEST_AUTHOR_SET_ID } from "./private-demo-catalog.ts";
+import { filterPrivateStagingACandidateCatalog, isPrivateDemoWorkBlocked } from "./private-demo-catalog.ts";
+import { getPrivateStagingACandidateFacts } from "./private-staging-rights-candidates.ts";
 import { getPrivateDemoScopeState } from "./private-demo-moderation.ts";
 import { isPrivateStagingDemoEnabled, PRIVATE_STAGING_SUPABASE_ORIGIN } from "./private-staging-demo.ts";
 import { createSupabaseServiceFetch, getSupabaseServiceCredential } from "./supabase-service-credential.ts";
@@ -128,14 +130,49 @@ function sameOrderInputs(row: PrivateFlowRow, input: PrivateStagingOrderDraftInp
     stableJson(row.book_snapshot) === stableJson(book);
 }
 
+function currentAWorkMap(catalog: AozoraRightsCatalogWork[], candidateFacts: Awaited<ReturnType<typeof getPrivateStagingACandidateFacts>>) {
+  return new Map(filterPrivateStagingACandidateCatalog(catalog, candidateFacts).map((work) => [work.id, work]));
+}
+
+function rowSnapshotMatchesCurrentRights(row: PrivateFlowRow, currentWorks: ReadonlyMap<string, AozoraRightsCatalogWork>): boolean {
+  const snapshotWorks = row.book_snapshot.works;
+  if (!Array.isArray(snapshotWorks) || snapshotWorks.length !== row.work_ids.length) return false;
+  return row.work_ids.every((workId, index) => {
+    const current = currentWorks.get(workId);
+    const snapshot = snapshotWorks[index];
+    return Boolean(current && snapshot?.id === workId &&
+      snapshot.catalogRights?.workFactsSha256 === calculateAozoraRightsWorkFactsSha256(current));
+  });
+}
+
+async function currentOrderCandidateMap(
+  row: PrivateFlowRow,
+  moderation: Awaited<ReturnType<typeof getPrivateDemoScopeState>>,
+): Promise<Map<string, AozoraRightsCatalogWork>> {
+  const [catalog, candidateFacts] = await Promise.all([
+    resolveAozoraRightsCatalog(),
+    getPrivateStagingACandidateFacts(row.work_ids),
+  ]);
+  const candidates = currentAWorkMap(catalog.works, candidateFacts);
+  if (!rowSnapshotMatchesCurrentRights(row, candidates) ||
+      row.work_ids.some((workId) => isPrivateDemoWorkBlocked(candidates.get(workId)!, moderation))) {
+    return new Map();
+  }
+  return candidates;
+}
+
 export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderDraftInput): Promise<{
   order: { id: string; status: PrivateFlowStatus; createdAt: string };
   duplicate: boolean;
   priceStatus: "ready" | "pending";
 }> {
   if (!isPrivateStagingOrderFlowEnabled()) throw new Error("private_staging_order_flow_disabled");
-  const [catalog, moderation] = await Promise.all([resolveAozoraRightsCatalog(), getPrivateDemoScopeState()]);
-  const candidateWorks = getPrivateDemoCandidateCatalog(catalog.works, catalog.sha256);
+  const [catalog, moderation, candidateFacts] = await Promise.all([
+    resolveAozoraRightsCatalog(),
+    getPrivateDemoScopeState(),
+    getPrivateStagingACandidateFacts(input.book.workIds),
+  ]);
+  const candidateWorks = filterPrivateStagingACandidateCatalog(catalog.works, candidateFacts);
   const candidateMap = new Map(candidateWorks.map((work) => [work.id, work]));
   const selectedCandidates = input.book.workIds.map((id) => candidateMap.get(id));
   if (selectedCandidates.some((work) => !work)) throw new Error("private_staging_candidate_not_allowed");
@@ -153,6 +190,7 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     const candidate = selectedCandidates[index]!;
     if (work.id !== candidate.id || work.title !== candidate.title || work.author !== candidate.author ||
         work.cardUrl !== candidate.cardUrl || work.textUrl !== candidate.textUrl || work.xhtmlUrl !== candidate.xhtmlUrl ||
+        calculateAozoraRightsWorkFactsSha256(work) !== calculateAozoraRightsWorkFactsSha256(candidate) ||
         !candidateMap.has(work.id)) throw new Error("private_staging_source_changed");
     return {
       id: work.id,
@@ -183,6 +221,8 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     id: work.id,
     title: work.title,
     author: work.author,
+    privateTestEffectiveClass: "A",
+    rightsFactsSha256: calculateAozoraRightsWorkFactsSha256(work),
     rightsClassificationFact: classifyAozoraCommercialRights(work).classification,
     rightsClassificationReasons: classifyAozoraCommercialRights(work).reasons,
     publicSaleDecision: "not_made",
@@ -196,7 +236,8 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     schema: "amuhon-private-staging-order-flow/v1",
     purpose: "private_staging_test_only",
     privateTestScope: {
-      candidateSetId: PRIVATE_DEMO_TEST_AUTHOR_SET_ID,
+      candidateSetId: "aozora-rights-ledger-effective-a-current",
+      candidateSetVersion: 1,
       privateOnly: true,
       commercialAuthorization: "none",
     },
@@ -316,6 +357,9 @@ export async function savePrivateStagingOrderFiles(orderId: string, formData: Fo
   if (!isPrivateStagingOrderFlowEnabled()) throw new Error("private_staging_order_flow_disabled");
   const row = await selectOrder(orderId);
   if (!row || !["draft", "files_ready"].includes(row.status)) throw new Error("private_staging_order_not_uploadable");
+  const moderation = await getPrivateDemoScopeState();
+  const currentCandidates = await currentOrderCandidateMap(row, moderation);
+  if (currentCandidates.size !== row.work_ids.length) throw new Error("private_staging_candidate_not_allowed");
   if (formData.getAll("bodyPdf").length !== 1 || formData.getAll("coverPng").length !== 1 ||
       [...formData.keys()].some((key) => key !== "bodyPdf" && key !== "coverPng")) throw new Error("private_staging_order_files_invalid");
   const body = formData.get("bodyPdf");
@@ -364,6 +408,13 @@ export async function getPrivateStagingOrderFlowStatus(orderId: string) {
   if (!row) return null;
   const price = row.amount_yen === null ? null : { amountYen: row.amount_yen, currency: "JPY" };
   const filesReady = Boolean(row.files_ready_at && row.body_pdf_size_bytes && row.cover_png_size_bytes);
+  let rightsEligible = false;
+  try {
+    const moderation = await getPrivateDemoScopeState();
+    rightsEligible = (await currentOrderCandidateMap(row, moderation)).size === row.work_ids.length;
+  } catch {
+    rightsEligible = false;
+  }
   return {
     orderId: row.order_id,
     status: row.status,
@@ -371,7 +422,8 @@ export async function getPrivateStagingOrderFlowStatus(orderId: string) {
     filesVerified: filesReady,
     quotedAmountYen: price?.amountYen ?? null,
     currency: price?.currency ?? null,
-    canCheckout: filesReady && price !== null && ["files_ready", "checkout_created"].includes(row.status),
+    rightsEligible,
+    canCheckout: rightsEligible && filesReady && price !== null && ["files_ready", "checkout_created"].includes(row.status),
     cover: { style: row.cover_style, color: row.cover_color },
     workCount: row.work_ids.length,
     title: row.book_title,
@@ -391,11 +443,12 @@ export async function createPrivateStagingOrderCheckout(orderId: string, origin:
   if (!row.files_ready_at || !row.amount_yen || row.status !== "files_ready" && row.status !== "checkout_created") {
     throw new Error("private_staging_order_not_ready");
   }
-  const [catalog, moderation] = await Promise.all([resolveAozoraRightsCatalog(), getPrivateDemoScopeState()]);
-  const currentCandidates = new Map(getPrivateDemoCandidateCatalog(catalog.works, catalog.sha256).map((work) => [work.id, work]));
-  const currentWorks = row.work_ids.map((workId) => currentCandidates.get(workId));
-  if (currentWorks.some((work) => !work)) throw new Error("private_staging_candidate_not_allowed");
-  if (currentWorks.some((work) => isPrivateDemoWorkBlocked(work!, moderation))) throw new Error("private_staging_candidate_ng");
+  const moderation = await getPrivateDemoScopeState();
+  const currentCandidates = await currentOrderCandidateMap(row, moderation);
+  if (currentCandidates.size !== row.work_ids.length) {
+    if (row.stripe_checkout_session_id) await expireStripeTestSession(row, row.stripe_checkout_session_id);
+    throw new Error("private_staging_candidate_not_allowed");
+  }
   if (row.stripe_checkout_session_id) {
     const existing = await stripeRequest(`checkout/sessions/${encodeURIComponent(row.stripe_checkout_session_id)}`);
     if (!validStripeSession(existing, row, row.stripe_checkout_session_id)) throw new Error("private_staging_checkout_session_mismatch");
@@ -403,10 +456,17 @@ export async function createPrivateStagingOrderCheckout(orderId: string, origin:
     if (existing.status !== "open" || typeof existing.url !== "string" || !existing.url.startsWith("https://checkout.stripe.com/")) {
       throw new Error("private_staging_checkout_not_reusable");
     }
-    const latestModeration = await getPrivateDemoScopeState();
-    if (currentWorks.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
+    const [latestModeration, latestFacts] = await Promise.all([
+      getPrivateDemoScopeState(),
+      getPrivateStagingACandidateFacts(row.work_ids),
+    ]);
+    const latestCandidates = currentAWorkMap((await resolveAozoraRightsCatalog()).works, latestFacts);
+    if (!rowSnapshotMatchesCurrentRights(row, latestCandidates) || row.work_ids.some((workId) => {
+      const work = latestCandidates.get(workId);
+      return !work || isPrivateDemoWorkBlocked(work, latestModeration);
+    })) {
       await expireStripeTestSession(row, row.stripe_checkout_session_id);
-      throw new Error("private_staging_candidate_ng");
+      throw new Error("private_staging_candidate_not_allowed");
     }
     return { checkoutUrl: existing.url, checkoutHost: new URL(existing.url).hostname.toLowerCase() };
   }
@@ -449,11 +509,19 @@ export async function createPrivateStagingOrderCheckout(orderId: string, origin:
     const current = await selectOrder(row.order_id);
     if (!current || current.stripe_checkout_session_id !== sessionId) throw new Error("private_staging_checkout_record_failed");
   }
-  const latestModeration = await getPrivateDemoScopeState();
-  if (currentWorks.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
+  const [latestModeration, latestFacts] = await Promise.all([
+    getPrivateDemoScopeState(),
+    getPrivateStagingACandidateFacts(row.work_ids),
+  ]);
+  const latestCatalog = await resolveAozoraRightsCatalog();
+  const latestCandidates = currentAWorkMap(latestCatalog.works, latestFacts);
+  if (!rowSnapshotMatchesCurrentRights(row, latestCandidates) || row.work_ids.some((workId) => {
+    const work = latestCandidates.get(workId);
+    return !work || isPrivateDemoWorkBlocked(work, latestModeration);
+  })) {
     const latestRow = await selectOrder(row.order_id);
     if (latestRow) await expireStripeTestSession(latestRow, sessionId);
-    throw new Error("private_staging_candidate_ng");
+    throw new Error("private_staging_candidate_not_allowed");
   }
   return { checkoutUrl: session.url, checkoutHost: new URL(session.url).hostname.toLowerCase() };
 }
@@ -479,7 +547,8 @@ export async function expireOpenPrivateStagingCheckoutsForScope(
   if (!isPrivateStagingOrderFlowEnabled()) return { ...result, unresolved: 1 };
   try {
     const catalog = await resolveAozoraRightsCatalog();
-    const candidates = getPrivateDemoCandidateCatalog(catalog.works, catalog.sha256);
+    const candidateFacts = await getPrivateStagingACandidateFacts();
+    const candidates = filterPrivateStagingACandidateCatalog(catalog.works, candidateFacts);
     const targetWorkIds = new Set(candidates.filter((work) => scopeType === "work"
       ? work.id === subjectId
       : isPrivateDemoWorkBlocked(work, { revision: 0, blockedAuthorIds: [subjectId], blockedWorkIds: [] })).map((work) => work.id));
@@ -594,6 +663,10 @@ export async function reconcilePrivateStagingOrderPayment(orderId: string, suppl
   const session = await stripeRequest(`checkout/sessions/${encodeURIComponent(suppliedSessionId)}`);
   if (!validStripeSession(session, row, suppliedSessionId)) throw new Error("private_staging_payment_not_verified");
   if (session.status !== "complete" || session.payment_status !== "paid") throw new Error("private_staging_payment_not_complete");
+  if (row.status === "assets_ready") return { state: "already_paid" };
+  const moderation = await getPrivateDemoScopeState();
+  const currentCandidates = await currentOrderCandidateMap(row, moderation);
+  if (currentCandidates.size !== row.work_ids.length) throw new Error("private_staging_candidate_not_allowed");
 
   const directory = await orderDirectory(orderId, false);
   if (!directory) throw new Error("private_staging_order_files_missing");
@@ -611,7 +684,6 @@ export async function reconcilePrivateStagingOrderPayment(orderId: string, suppl
   const expectedCover = calculateCoverLayout(row.body_pdf_page_count);
   if (bodyCheck.pageCount !== row.body_pdf_page_count || !expectedCover || coverCheck.width !== expectedCover.pixelWidth ||
       coverCheck.height !== expectedCover.pixelHeight) throw new Error("private_staging_order_files_mismatch");
-  if (row.status === "assets_ready") return { state: "already_paid" };
   if (row.status === "checkout_created") {
     const update = await serviceClient().from(TABLE).update({ status: "paid", paid_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq("order_id", orderId).eq("status", "checkout_created").eq("stripe_checkout_session_id", suppliedSessionId)

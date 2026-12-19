@@ -240,3 +240,23 @@ test("private-worker migration extends only the existing private table and restr
   assert.match(sql, /grant execute on function public\.request_amuhon_private_staging_worker_v1[\s\S]*?to service_role/i);
   assert.doesNotMatch(sql, /resend|api\.stripe\.com|stripe_secret_key/i);
 });
+
+test("full-A private staging scope reads effective ledger candidates and rechecks worker snapshots", async () => {
+  const sql = await readFile(new URL("../supabase/migrations/20261217074307_private_staging_full_a_candidate_scope.sql", import.meta.url), "utf8");
+  assert.match(sql, /create or replace function public\.get_amuhon_private_staging_a_rights_candidates_v1\(\s*p_work_ids text\[\] default null/i);
+  assert.match(sql, /security definer[\s\S]*?set search_path = ''/i);
+  assert.match(sql, /manual\.import_id = work\.import_id and manual\.rights_facts_sha256 = work\.rights_facts_sha256[\s\S]*?then manual\.decision else work\.automatic_classification/i);
+  assert.match(sql, /work\.effective_class = 'A'/i);
+  assert.match(sql, /approval\.action in \('suspend', 'revoke'\)/i);
+  assert.match(sql, /publication\.action = 'suspend'/i);
+  assert.match(sql, /stop\.action = 'stop'/i);
+  assert.match(sql, /get_private_demo_scope_current_decisions\(\)/i);
+  assert.match(sql, /grant execute on function public\.get_amuhon_private_staging_a_rights_candidates_v1\(text\[\]\) to service_role/i);
+  assert.match(sql, /create or replace function public\._amuhon_private_staging_worker_scope_blocked_v1\(p_book_snapshot jsonb\)/i);
+  assert.match(sql, /workFactsSha256/i);
+  assert.match(sql, /candidate_pairs := public\.get_amuhon_private_staging_a_rights_candidates_v1\(snapshot_ids\)/i);
+  assert.match(sql, /candidate\.value ->> 1 = snapshot\.value -> 'catalogRights' ->> 'workFactsSha256'/i);
+  assert.doesNotMatch(sql, /insert\s+into\s+public\.amuhon_aozora_rights_(?:approval|publication)_events/i);
+  assert.doesNotMatch(sql, /create\s+table|alter\s+table/i);
+  assert.doesNotMatch(sql, /policy_status\s*=\s*'active'|legal_review_status\s*=\s*'confirmed'/i);
+});

@@ -8,6 +8,7 @@ import {
   saveBookData,
   type BookData,
 } from "@/lib/book";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 
 export default function PreviewPage() {
   const router = useRouter();
@@ -119,7 +120,7 @@ export default function PreviewPage() {
                       </h2>
 
                       <p className="mt-2 text-stone-500">
-                        {work.author}
+                        {formatAozoraAuthorDisplayName(work.author)}
                       </p>
                     </div>
 

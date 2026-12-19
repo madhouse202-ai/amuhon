@@ -7,6 +7,8 @@ export type CoverStyle = "classic" | "free" | "botanical";
 export type CoverColor = "red" | "blue" | "green";
 
 export type BookContributor = { name: string; role: string };
+export const AOZORA_TEXT_STYLES = ["新字新仮名", "新字旧仮名", "旧字新仮名", "旧字旧仮名"] as const;
+export type AozoraTextStyle = (typeof AOZORA_TEXT_STYLES)[number];
 export type CatalogSourceMetadata = {
   firstPublication: string;
   baseText: string;
@@ -25,6 +27,8 @@ export type BookWork = {
   /** Role-aware catalog people retained for rights checks and source notes. */
   contributors?: BookContributor[];
   sourceMetadata?: CatalogSourceMetadata;
+  /** Official catalog's 文字遣い種別. Omitted when the catalog is missing or ambiguous. */
+  textStyle?: AozoraTextStyle;
   /** Exact server-verified text revision; clients cannot assert this value. */
   sourceSha256?: string;
   /** Server-copied license or permission notice printed in the source note. */
@@ -93,6 +97,7 @@ function isBookWork(value: unknown): value is BookWork {
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) ||
         ["firstPublication", "baseText", "basePublisher", "inputter", "proofreader"].some((key) => typeof metadata[key] !== "string" || (metadata[key] as string).length > 2000)) return false;
   }
+  if (work.textStyle !== undefined && !AOZORA_TEXT_STYLES.includes(work.textStyle as AozoraTextStyle)) return false;
   return (work.sourceSha256 === undefined || (typeof work.sourceSha256 === "string" && /^[a-f0-9]{64}$/.test(work.sourceSha256))) &&
     (work.rightsNotice === undefined || (typeof work.rightsNotice === "string" && work.rightsNotice.length <= 1000)) &&
     (work.catalogRights === undefined || parseAozoraCommercialRightsSnapshot(work.catalogRights) !== null);

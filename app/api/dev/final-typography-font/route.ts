@@ -5,19 +5,15 @@ import {
   NOTO_SERIF_JP_FONT_SHA256,
   NOTO_SERIF_JP_FONT_SIZE_BYTES,
 } from "@/lib/final-typography-preview";
+import { isDevelopmentLoopbackSameOriginRequest } from "@/lib/local-dev-same-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const FONT_PATH = join(process.cwd(), ".local-assets", "fonts", "NotoSerifCJKjp-Regular.otf");
-const LOCAL_ORIGIN = "http://localhost:3000";
 
 export async function POST(request: Request) {
-  const requestUrl = new URL(request.url);
-  const fetchSite = request.headers.get("sec-fetch-site");
-  if (process.env.NODE_ENV !== "development" || requestUrl.origin !== LOCAL_ORIGIN ||
-      request.headers.get("origin") !== LOCAL_ORIGIN || request.headers.get("host") !== "localhost:3000" ||
-      (fetchSite !== null && fetchSite !== "same-origin")) {
+  if (!isDevelopmentLoopbackSameOriginRequest(request)) {
     return Response.json({ error: "開発用フォント確認機能はローカル環境専用です。" }, {
       status: 404,
       headers: { "Cache-Control": "no-store" },

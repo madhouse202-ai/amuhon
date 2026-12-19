@@ -16,6 +16,8 @@ test("buyer screens do not expose print downloads and production checkout remain
   ]);
 
   assert.doesNotMatch(finalPage, /window\.print\(|本文データを保存|表紙データを保存|開発者向け：/);
+  assert.match(finalPage, /process\.env\.NODE_ENV === "development" && process\.env\.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true"/);
+  assert.match(finalPage, /\/api\/dev\/final-preview-pdf/);
   assert.match(coverPage, /rendererInternalMode && <button/);
   assert.doesNotMatch(orderPage.slice(orderPage.indexOf("if (!AUTO_FILE_GENERATION_ENABLED)"), orderPage.indexOf("function updateCustomer")), /type="file"/);
   assert.equal(isLegacyBuyerAssetFlowEnabled({ NODE_ENV: "production" }), false);
@@ -33,8 +35,7 @@ test("local Chromium PDF APIs require the development localhost origin", async (
   assert.match(bodyPdf, /process\.env\.NODE_ENV !== "development"/);
   assert.match(bodyPdf, /inspectLocalDevelopmentOrigin\(request, "\/api\/dev\/order-pdf"\)/);
   assert.match(bodyPdf, /localRequest\.failureCode !== null/);
-  for (const source of [previewPdf, font]) {
-    assert.match(source, /process\.env\.NODE_ENV !== "development"/);
-    assert.match(source, /http:\/\/localhost:3000/);
-  }
+  assert.match(previewPdf, /isDevelopmentLoopbackSameOriginRequest\(request\)/);
+  assert.doesNotMatch(previewPdf, /http:\/\/localhost:3000/u);
+  assert.match(font, /isDevelopmentLoopbackSameOriginRequest\(request\)/);
 });

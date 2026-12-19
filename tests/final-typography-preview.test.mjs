@@ -12,6 +12,7 @@ import {
   parseFinalTypographyPreviewRequest,
 } from "../lib/final-typography-preview.ts";
 import { isNotoSerifJpFontFamily, isNotoSerifJpRenderedFont } from "../lib/noto-serif-jp-preview.ts";
+import { isDevelopmentLoopbackSameOriginRequest } from "../lib/local-dev-same-origin.ts";
 import {
   LOCAL_FINAL_PDF_NOTO_INSPECTION_KINDS,
   LOCAL_FINAL_PDF_DIAGNOSTIC_CODES,
@@ -212,6 +213,9 @@ test("local PDF diagnostic stages emit only fixed start, success, and failure co
     "LAYOUT_OTHER_SCREEN_ALERT_FAILURE",
     "LAYOUT_PAGE_COUNT_FAILURE", "LAYOUT_SHEET_COUNT_FAILURE",
     "LAYOUT_RUBY_FAILURE", "LAYOUT_BODY_LAYOUT_FAILURE",
+    "LAYOUT_BODY_COLUMN_COUNT_FAILURE", "LAYOUT_BODY_ADVANCE_FAILURE",
+    "LAYOUT_BODY_WRITING_MODE_FAILURE", "LAYOUT_BODY_TEXT_ORIENTATION_FAILURE",
+    "LAYOUT_BODY_TYPOGRAPHY_FAILURE",
     "AOZORA_REQUEST_OBSERVED", "AOZORA_REQUEST_FAILED_OBSERVED", "AOZORA_HTTP_ERROR_OBSERVED",
     "BROWSER_PAGE_ERROR_OBSERVED", "BROWSER_CONSOLE_ERROR_OBSERVED",
     "NOTO_USAGE_CHECK_START", "NOTO_USAGE_CHECK_SUCCESS", "NOTO_USAGE_CHECK_FAILURE",
@@ -371,10 +375,16 @@ test("buyer final screen omits developer typography controls while internal rend
   assert.match(page, /textCombineUpright: "all"/);
   assert.match(page, /bodyTypography=\{bodyTypography\}/);
   assert.match(page, /works\.map\(\(\{ id, title, author, text \}\)/);
+  assert.match(page, /canPrint && process\.env\.NODE_ENV === "development" && process\.env\.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true"[\s\S]*?<section[\s\S]*?ローカル確認PDFを生成（開発専用）/);
+  assert.match(page, /fetch\("\/api\/dev\/final-preview-pdf", \{[\s\S]*?mode: "same-origin"[\s\S]*?credentials: "omit"/);
+  assert.match(page, /mode: "same-origin"[\s\S]*?credentials: "omit"[\s\S]*?bodyPdfPageCount: submissionPageCount/);
+  assert.match(page, /X-Body-Pdf-Page-Count[\s\S]*?pdf\.type !== "application\/pdf"/);
+  assert.match(page, /diagnosticCode === "string" && \/\^\[A-Z0-9_\]\{1,64\}\$\/u\.test\(body\.diagnosticCode\)/);
+  assert.doesNotMatch(page, /console\.log\(body\)|JSON\.stringify\(body\)/);
   assert.match(renderer, /bodyTypography = options\.bodyTypography \?\? "serif"/);
   assert.match(renderer, /CSS\.getPlatformFontsForNode/);
   assert.match(renderer, /columnCount !== 16/);
-  assert.match(renderer, /count > 40/);
+  assert.match(renderer, /advanceEm > 40 \+ 1e-8/);
   assert.match(renderer, /writingMode !== "vertical-rl"/);
   assert.match(orderPage, /fetch\("\/api\/dev\/order-pdf"/);
   assert.doesNotMatch(orderPage, /noto-serif-jp|FINAL_TYPOGRAPHY/);
@@ -390,10 +400,7 @@ test("font and PDF preview endpoints are fixed to local development and do not t
     readFile(new URL("../package.json", import.meta.url), "utf8"),
   ]);
 
-  assert.match(fontRoute, /process\.env\.NODE_ENV !== "development"/);
-  assert.match(fontRoute, /requestUrl\.origin !== LOCAL_ORIGIN/);
-  assert.match(fontRoute, /request\.headers\.get\("origin"\) !== LOCAL_ORIGIN/);
-  assert.match(fontRoute, /request\.headers\.get\("host"\) !== "localhost:3000"/);
+  assert.match(fontRoute, /isDevelopmentLoopbackSameOriginRequest\(request\)/);
   assert.match(fontRoute, /"\.local-assets", "fonts", "NotoSerifCJKjp-Regular\.otf"/);
   assert.match(fontRoute, /createHash\("sha256"\)/);
   assert.match(fontRoute, /NOTO_SERIF_JP_FONT_SIZE_BYTES/);
@@ -406,10 +413,9 @@ test("font and PDF preview endpoints are fixed to local development and do not t
   assert.match(fontClient, /face\.status !== "loaded"/);
   assert.match(fontClient, /throw new Error\(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE\)/);
 
-  assert.match(previewRoute, /process\.env\.NODE_ENV !== "development"/);
-  assert.match(previewRoute, /requestUrl\.origin !== LOCAL_ORIGIN/);
-  assert.match(previewRoute, /request\.headers\.get\("origin"\) !== LOCAL_ORIGIN/);
-  assert.match(previewRoute, /request\.headers\.get\("host"\) !== "localhost:3000"/);
+  assert.match(previewRoute, /isDevelopmentLoopbackSameOriginRequest\(request\)/);
+  assert.doesNotMatch(previewRoute, /LOCAL_ORIGIN|localhost:3000/u);
+  assert.match(previewRoute, /developmentRenderUrl: `\$\{request\.headers\.get\("origin"\)\}\/final`/);
   assert.match(previewRoute, /parseFinalTypographyPreviewRequest\(raw\)/);
   assert.match(previewRoute, /verifyNotoFontUsage: input\.bodyTypography === "noto-serif-jp"/);
   assert.match(previewRoute, /requireRubyNodes: true/);
@@ -421,4 +427,54 @@ test("font and PDF preview endpoints are fixed to local development and do not t
   assert.ok(NOTO_SERIF_JP_UNAVAILABLE_MESSAGE.includes(".local-assets\\fonts\\NotoSerifCJKjp-Regular.otf"));
   assert.ok(config.includes("D9854C7A8EF170B5A7932558856FD64EB8DE0B007CD823FED6F9F514AD2803D3"));
   assert.match(packageJson, /"test:final-typography-preview"/);
+});
+
+test("development font endpoint origin check accepts port 3001 only for the same loopback origin", () => {
+  const allowed = new Request("http://127.0.0.1:3001/api/dev/final-typography-font", {
+    method: "POST",
+    headers: {
+      origin: "http://127.0.0.1:3001",
+      host: "127.0.0.1:3001",
+      "sec-fetch-site": "same-origin",
+    },
+  });
+  assert.equal(isDevelopmentLoopbackSameOriginRequest(allowed, { NODE_ENV: "development" }), true);
+
+  const nextNormalizedUrl = new Request("http://localhost:3001/api/dev/final-typography-font", {
+    method: "POST",
+    headers: {
+      origin: "http://127.0.0.1:3001",
+      host: "127.0.0.1:3001",
+      "sec-fetch-site": "same-origin",
+    },
+  });
+  assert.equal(isDevelopmentLoopbackSameOriginRequest(nextNormalizedUrl, { NODE_ENV: "development" }), true);
+
+  const allowedLocalhost = new Request("http://localhost:3001/api/dev/final-typography-font", {
+    method: "POST",
+    headers: { origin: "http://localhost:3001", host: "localhost:3001" },
+  });
+  assert.equal(isDevelopmentLoopbackSameOriginRequest(allowedLocalhost, { NODE_ENV: "development" }), true);
+
+  const rejected = [
+    new Request("http://127.0.0.1:3001/api/dev/final-typography-font", {
+      method: "POST", headers: { origin: "http://localhost:3001", host: "127.0.0.1:3001" },
+    }),
+    new Request("http://192.0.2.1:3001/api/dev/final-typography-font", {
+      method: "POST", headers: { origin: "http://192.0.2.1:3001", host: "192.0.2.1:3001" },
+    }),
+    new Request("https://127.0.0.1:3001/api/dev/final-typography-font", {
+      method: "POST", headers: { origin: "https://127.0.0.1:3001", host: "127.0.0.1:3001" },
+    }),
+    new Request("http://127.0.0.1:3001/api/dev/final-typography-font", {
+      method: "POST", headers: { origin: "http://127.0.0.1:3001", host: "localhost:3001" },
+    }),
+  ];
+  for (const request of rejected) {
+    assert.equal(isDevelopmentLoopbackSameOriginRequest(request, { NODE_ENV: "development" }), false);
+  }
+  assert.equal(isDevelopmentLoopbackSameOriginRequest(allowed, { NODE_ENV: "production" }), false);
+  assert.equal(isDevelopmentLoopbackSameOriginRequest(new Request("http://localhost:3001/api/dev/final-typography-font", {
+    method: "POST", headers: { origin: "http://127.0.0.1:3001", host: "127.0.0.1:3002" },
+  }), { NODE_ENV: "development" }), false);
 });

@@ -21,6 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (code === "private_staging_payment_not_complete") return fail(409, "Stripeテスト決済はまだ完了していません。");
+    if (code.startsWith("private_staging_candidate")) return fail(409, "権利候補または利用停止状態が変わったため、注文の確定を停止しました。");
     if (code === "private_staging_order_files_missing") return fail(409, "印刷ファイルを確認できません。運営者へお知らせください。");
     if (code === "private_staging_order_flow_disabled") return fail(404, "本人限定テスト期間外または設定対象外です。");
     return fail(503, "Stripeとの注文照合を完了できませんでした。");

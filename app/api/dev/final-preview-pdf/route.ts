@@ -7,11 +7,11 @@ import {
 } from "@/lib/local-final-pdf";
 import { parseFinalTypographyPreviewRequest } from "@/lib/final-typography-preview";
 import { NOTO_SERIF_JP_UNAVAILABLE_MESSAGE } from "@/lib/final-typography-preview";
+import { isDevelopmentLoopbackSameOriginRequest } from "@/lib/local-dev-same-origin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const LOCAL_ORIGIN = "http://localhost:3000";
 const MAX_REQUEST_BYTES = 8_500_000;
 let rendering = false;
 
@@ -139,9 +139,7 @@ function errorResponse(
 }
 
 export async function POST(request: Request) {
-  const requestUrl = new URL(request.url);
-  if (process.env.NODE_ENV !== "development" || requestUrl.origin !== LOCAL_ORIGIN ||
-      request.headers.get("origin") !== LOCAL_ORIGIN || request.headers.get("host") !== "localhost:3000") {
+  if (!isDevelopmentLoopbackSameOriginRequest(request)) {
     return errorResponse("開発用本文PDF検証はローカル環境専用です。", 404, "LOCAL_ONLY_REJECTED");
   }
   recordDiagnostic("REQUEST_VALIDATION_START");
@@ -182,6 +180,7 @@ export async function POST(request: Request) {
   try {
     const result = await renderLocalFinalBodyPdf(input.book, input.bodyPdfPageCount, {
       bodyTypography: input.bodyTypography,
+      developmentRenderUrl: `${request.headers.get("origin")}/final`,
       preloadedWorks: input.works,
       requireRubyNodes: true,
       verifyNotoFontUsage: input.bodyTypography === "noto-serif-jp",

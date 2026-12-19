@@ -51,7 +51,7 @@ body {
   box-sizing: border-box;
 }
 
-/* Render the same fixed em cells in the preview and in print output. */
+/* Keep Japanese cells in the em grid and give Latin runs their measured natural width. */
 .print-character-cell {
   position: absolute;
   block-size: 1em;
@@ -59,6 +59,35 @@ body {
   line-height: 1;
   text-align: center;
   white-space: nowrap;
+}
+
+.print-character-cell--sideways {
+  text-orientation: sideways;
+}
+
+.print-character-cell--latin-word {
+  text-align: start;
+}
+
+.print-character-cell--latin-word-space {
+  white-space: pre;
+}
+
+.print-character-cell--tate-chu-yoko {
+  text-combine-upright: all;
+  text-orientation: upright;
+}
+
+.print-character-cell__gaiji {
+  display: block;
+  inline-size: 1em;
+  block-size: 1em;
+  object-fit: contain;
+}
+
+.print-character-cell--vertical-double-bracket .print-character-cell__gaiji {
+  transform: rotate(90deg);
+  transform-origin: center;
 }
 
 .print-character-cell__ruby {
@@ -109,6 +138,23 @@ body {
     margin: 0 !important;
     padding: 0 !important;
     background: #fff !important;
+  }
+
+  html[data-amuhon-pdf-renderer="true"] .print-root[data-print-blocked="true"] .print-sheet {
+    display: none !important;
+  }
+
+  html[data-amuhon-pdf-renderer="true"] .print-root[data-print-blocked="true"] .print-controls {
+    display: block !important;
+    width: 105mm !important;
+    min-height: 24mm !important;
+    margin: 0 !important;
+    padding: 6mm !important;
+    box-shadow: none !important;
+  }
+
+  html[data-amuhon-pdf-renderer="true"] .print-root[data-print-blocked="true"] .print-controls > :not(.print-errors) {
+    display: none !important;
   }
 
   html[data-amuhon-pdf-renderer="true"] .print-controls {

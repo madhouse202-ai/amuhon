@@ -6,6 +6,7 @@ import {
   BookData,
   loadBookData,
 } from "@/lib/book";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 
 type WorkText = {
   loading: boolean;
@@ -219,7 +220,7 @@ export default function BookPage() {
                     fontSize: "14px",
                   }}
                 >
-                  {work.author}
+                  {formatAozoraAuthorDisplayName(work.author)}
                 </span>
               </a>
             </li>
@@ -274,7 +275,7 @@ export default function BookPage() {
                     color: "#666",
                   }}
                 >
-                  {work.author}
+                  {formatAozoraAuthorDisplayName(work.author)}
                 </p>
               </header>
 

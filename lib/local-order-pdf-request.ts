@@ -1,4 +1,4 @@
-import type { BookData, BookWork } from "./book.ts";
+import { AOZORA_TEXT_STYLES, type BookData, type BookWork } from "./book.ts";
 import { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import {
   CURRENT_BODY_LAYOUT_VERSION,
@@ -97,14 +97,18 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
     }
     const sourceSha256 = work.sourceSha256 === undefined ? undefined :
       typeof work.sourceSha256 === "string" && /^[a-f0-9]{64}$/.test(work.sourceSha256) ? work.sourceSha256 : null;
+    const textStyle = work.textStyle === undefined ? undefined :
+      typeof work.textStyle === "string" && AOZORA_TEXT_STYLES.some((style) => style === work.textStyle)
+        ? work.textStyle as BookWork["textStyle"] : null;
     const rightsNotice = work.rightsNotice === undefined ? undefined :
       typeof work.rightsNotice === "string" && work.rightsNotice.trim().length > 0 && work.rightsNotice.length <= 1000 ? work.rightsNotice : null;
     const catalogRights = work.catalogRights === undefined ? undefined : parseAozoraCommercialRightsSnapshot(work.catalogRights);
-    if (sourceSha256 === null || rightsNotice === null || ((sourceSha256 === undefined) !== (rightsNotice === undefined)) ||
+    if (sourceSha256 === null || textStyle === null || rightsNotice === null || ((sourceSha256 === undefined) !== (rightsNotice === undefined)) ||
         (work.catalogRights !== undefined && catalogRights === null) || (catalogRights !== undefined &&
           (sourceSha256 === undefined || rightsNotice === undefined))) return null;
     ids.add(id);
     works.push({ id, title: workTitle, author: work.author.trim(), cardUrl, textUrl, xhtmlUrl, contributors, sourceMetadata, sourceSha256, rightsNotice,
+      ...(textStyle ? { textStyle } : {}),
       ...(catalogRights ? { catalogRights } : {}) });
   }
 

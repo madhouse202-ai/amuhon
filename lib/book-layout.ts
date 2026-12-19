@@ -4,6 +4,9 @@ import {
   type BodyLayoutVersion,
 } from "./production.ts";
 import { parseEditorNotes, type EditorNotesV1 } from "./editor-notes.ts";
+import { tokenizeAozoraText, UNRESOLVED_AOZORA_GAIJI_MARKER } from "./aozora-text.ts";
+import { formatAozoraAuthorDisplayName } from "./aozora-author-display.ts";
+import { aozoraGaijiImageFallback, type AozoraGaijiImageFallback } from "./aozora-gaiji-images.ts";
 
 export const CHARS_PER_COLUMN = 40;
 export const COLUMNS_PER_PAGE = 16;
@@ -14,9 +17,29 @@ export type LayoutUnit = {
   type: "text";
   text: string;
   ruby?: string;
+  orientation?: "sideways";
+  advanceEm?: number;
+  leadingBearingEm?: number;
+  trailingBearingEm?: number;
+  kind?: "latin-word" | "latin-word-space" | "tate-chu-yoko";
+  overflow?: boolean;
+  gaijiImage?: AozoraGaijiImageFallback;
+};
+
+export type AozoraBodyPage = {
+  columns: LayoutUnit[][];
+  alignment: "start" | "center";
 };
 
 export type TocWork = { id: string; title: string; author?: string };
+export type LatinWordMeasurement = {
+  advanceEm: number;
+  /** Physical inset from the run start to the first visible glyph ink. */
+  leadingBearingEm?: number;
+  /** Physical inset from the last visible glyph ink to the run advance end. */
+  trailingBearingEm?: number;
+};
+export type LatinWordMeasurer = (word: string) => number | LatinWordMeasurement | undefined;
 export type TocEntry = {
   /** Existing index slot; -1 is reserved for tagged editor-written sections. */
   workIndex: number;
@@ -36,9 +59,19 @@ export function unitCharacterCount(unit: LayoutUnit): number {
   return Array.from(unit.text).length;
 }
 
+export function unitAdvanceEm(unit: LayoutUnit): number {
+  return unit.advanceEm ?? unitCharacterCount(unit);
+}
+
 export type PositionedLayoutRun = {
   text: string;
   ruby?: string;
+  orientation?: "sideways";
+  advanceEm?: number;
+  leadingBearingEm?: number;
+  trailingBearingEm?: number;
+  kind?: "latin-word" | "latin-word-space" | "tate-chu-yoko";
+  gaijiImage?: AozoraGaijiImageFallback;
   characterCount: number;
   inlineOffset: number;
 };
@@ -49,102 +82,258 @@ export function groupLayoutUnitsForRendering(units: readonly LayoutUnit[]): Posi
   let inlineOffset = 0;
   for (const unit of units) {
     const characterCount = unitCharacterCount(unit);
+    const advanceEm = unitAdvanceEm(unit);
     const previous = runs.at(-1);
-    if (!unit.ruby && previous && !previous.ruby) {
+    if (
+      unit.kind !== "latin-word-space" &&
+      previous?.kind !== "latin-word-space" &&
+      unit.kind !== "latin-word" &&
+      previous?.kind !== "latin-word" &&
+      unit.kind !== "tate-chu-yoko" &&
+      previous?.kind !== "tate-chu-yoko" &&
+      !unit.gaijiImage &&
+      !unit.ruby &&
+      previous &&
+      !previous.gaijiImage &&
+      !previous.ruby &&
+      previous.orientation === unit.orientation
+    ) {
+      const previousAdvance = previous.advanceEm ?? previous.characterCount;
       previous.text += unit.text;
       previous.characterCount += characterCount;
+      const combinedAdvance = previousAdvance + advanceEm;
+      if (combinedAdvance !== previous.characterCount || previous.advanceEm !== undefined || unit.advanceEm !== undefined) {
+        previous.advanceEm = combinedAdvance;
+      }
+      else delete previous.advanceEm;
     } else {
       runs.push({
         text: unit.text,
         ...(unit.ruby ? { ruby: unit.ruby } : {}),
+        ...(unit.orientation ? { orientation: unit.orientation } : {}),
+        ...(unit.kind ? { kind: unit.kind } : {}),
+        ...(unit.advanceEm !== undefined ? { advanceEm } : {}),
+        ...(unit.leadingBearingEm !== undefined ? { leadingBearingEm: unit.leadingBearingEm } : {}),
+        ...(unit.trailingBearingEm !== undefined ? { trailingBearingEm: unit.trailingBearingEm } : {}),
+        ...(unit.gaijiImage ? { gaijiImage: unit.gaijiImage } : {}),
         characterCount,
         inlineOffset,
       });
     }
-    inlineOffset += characterCount;
+    inlineOffset += advanceEm;
   }
   return runs;
 }
 
 function isLineStartKinsoku(char: string) {
-  return "、。，．：；？！‼⁇⁈⁉・ヽヾ々ー）］】〕〉》」』〙〗〟’”｣｝〉》".includes(char);
+  return "、。，．：；？！‼⁇⁈⁉・ヽヾ々ー）］】〕〉》」』〙〗〟’”｣｝〉》⦆)]}»›”’".includes(char);
 }
 
 function isLineEndKinsoku(char: string) {
-  return "「『（［【〔〈《〘〖〝‘“".includes(char);
+  return "「『（［【〔〈《〘〖〝‘“⦅([{«‹“‘".includes(char);
 }
 
-function plainTextUnits(text: string): LayoutUnit[] {
-  return Array.from(text, (char) => ({ type: "text" as const, text: char }));
+function isLatinInlineDigitRun(text: string, start: number, end: number): boolean {
+  const left = text.slice(Math.max(0, start - 24), start);
+  const right = text.slice(end, end + 24);
+  if (/[0-9.,:/-]$/u.test(left) || /^[0-9.,:/-]/u.test(right)) return true;
+  return /[A-Za-z][A-Za-z0-9.,:/-]*\s*$/u.test(left) ||
+    /^\s*[A-Za-z][A-Za-z0-9.,:/-]*/u.test(right);
+}
+
+function plainTextUnits(text: string, measureLatinWord?: LatinWordMeasurer): LayoutUnit[] {
+  const units: LayoutUnit[] = [];
+  const latinWord = /[\p{Script=Latin}\p{M}]+(?:[’'ʼ\-‐‑][\p{Script=Latin}\p{M}]+)*/uy;
+  const completeWord = (start: number, initial: string) => {
+    let word = initial;
+    let next = start + initial.length;
+    // Keep immediately adjacent Western punctuation with the word so it
+    // shares the same sideways run. Whitespace remains a natural break.
+    while (next < text.length && /[.,;:!?…“”‘’"()[\]{}]/u.test(text[next] ?? "")) {
+      word += text[next];
+      next += 1;
+    }
+    return { word, next };
+  };
+  const measurementFor = (word: string): LatinWordMeasurement | undefined => {
+    const measured = measureLatinWord?.(word);
+    if (typeof measured === "number") {
+      return Number.isFinite(measured) && measured > 0 ? { advanceEm: measured } : undefined;
+    }
+    if (measured && Number.isFinite(measured.advanceEm) && measured.advanceEm > 0) return measured;
+    return undefined;
+  };
+  let cursor = 0;
+  while (cursor < text.length) {
+    const digits = /^[0-9]+/u.exec(text.slice(cursor))?.[0] ?? "";
+    const digitEnd = cursor + digits.length;
+    if (digits.length === 2 && !isLatinInlineDigitRun(text, cursor, digitEnd)) {
+      units.push({ type: "text", text: digits, advanceEm: 1, kind: "tate-chu-yoko" });
+      cursor = digitEnd;
+      continue;
+    }
+
+    if (text[cursor] === " " && units.at(-1)?.orientation === "sideways") {
+      const spaces = /^ +/u.exec(text.slice(cursor))?.[0] ?? "";
+      const nextCursor = cursor + spaces.length;
+      latinWord.lastIndex = nextCursor;
+      const nextMatch = spaces ? latinWord.exec(text) : null;
+      if (nextMatch?.[0]) {
+        const previousWord = units.at(-1);
+        const previousMeasurement = previousWord?.kind === "latin-word"
+          ? measurementFor(previousWord.text)
+          : undefined;
+        const { word: nextWord } = completeWord(nextCursor, nextMatch[0]);
+        const nextMeasurement = measurementFor(nextWord);
+        const inkBearingEm = (previousMeasurement?.trailingBearingEm ?? 0) +
+          (nextMeasurement?.leadingBearingEm ?? 0);
+        const visibleGapAdvanceEm = Math.max(0, 1 - inkBearingEm);
+        units.push({
+          type: "text",
+          text: spaces,
+          orientation: "sideways",
+          advanceEm: visibleGapAdvanceEm,
+          kind: "latin-word-space",
+        });
+        cursor = nextCursor;
+        continue;
+      }
+    }
+
+    latinWord.lastIndex = cursor;
+    const match = latinWord.exec(text);
+    if (match?.[0]) {
+      const { word, next } = completeWord(cursor, match[0]);
+      const length = Array.from(word).length;
+      const measurement = measurementFor(word);
+      const advanceEm = measurement?.advanceEm;
+      units.push({
+        type: "text",
+        text: word,
+        orientation: "sideways",
+        kind: "latin-word",
+        ...(advanceEm !== undefined ? { advanceEm } : {}),
+        ...(measurement?.leadingBearingEm !== undefined ? { leadingBearingEm: measurement.leadingBearingEm } : {}),
+        ...(measurement?.trailingBearingEm !== undefined ? { trailingBearingEm: measurement.trailingBearingEm } : {}),
+        ...(advanceEm !== undefined
+          ? (advanceEm > CHARS_PER_COLUMN + 1e-8 ? { overflow: true } : {})
+          : (length > CHARS_PER_COLUMN ? { overflow: true } : {})),
+      });
+      cursor = next;
+      continue;
+    }
+    const codePoint = String.fromCodePoint(text.codePointAt(cursor) ?? 0);
+    const gaijiImage = aozoraGaijiImageFallback(codePoint);
+    units.push({ type: "text", text: codePoint, ...(gaijiImage ? { gaijiImage } : {}) });
+    cursor += codePoint.length;
+  }
+  return units;
 }
 
 function appendLayoutUnits(target: LayoutUnit[], source: LayoutUnit[]): void {
   for (const unit of source) target.push(unit);
 }
 
-function textToLayoutUnits(text: string, enableRuby: boolean): LayoutUnit[] {
+function textToLayoutUnits(text: string, enableRuby: boolean, measureLatinWord?: LatinWordMeasurer): LayoutUnit[] {
   if (!text) return [];
 
   const units: LayoutUnit[] = [];
-  const rubyPattern = /｜([^《\n]+)《([^》\n]+)》|([一-龯々〆ヵヶ]+)《([^》\n]+)》/g;
   let cursor = 0;
-  let match: RegExpExecArray | null;
+  let searchFrom = 0;
 
-  while ((match = rubyPattern.exec(text)) !== null) {
-    appendLayoutUnits(units, plainTextUnits(text.slice(cursor, match.index)));
-    const base = match[1] ?? match[3];
-    const reading = match[2] ?? match[4];
+  while (searchFrom < text.length) {
+    const open = text.indexOf("《", searchFrom);
+    if (open < 0) break;
+    const close = text.indexOf("》", open + 1);
+    if (close < 0) break;
+    const reading = text.slice(open + 1, close);
+    if (!reading || /[\r\n]/u.test(reading)) {
+      searchFrom = open + 1;
+      continue;
+    }
+
+    const lineStart = text.lastIndexOf("\n", open) + 1;
+    const explicitPipe = text.lastIndexOf("｜", open);
+    let rubyStart = open;
+    let base = "";
+    if (explicitPipe >= cursor && explicitPipe >= lineStart) {
+      rubyStart = explicitPipe;
+      base = text.slice(explicitPipe + 1, open);
+    } else {
+      while (rubyStart > cursor && /[一-龯々〆ヵヶ]/u.test(text[rubyStart - 1] ?? "")) rubyStart -= 1;
+      base = text.slice(rubyStart, open);
+    }
+
+    if (!base || /[\r\n]/u.test(base) || rubyStart < cursor) {
+      searchFrom = open + 1;
+      continue;
+    }
+
+    appendLayoutUnits(units, plainTextUnits(text.slice(cursor, rubyStart), measureLatinWord));
     if (enableRuby) units.push({ type: "text", text: base, ruby: reading });
-    else appendLayoutUnits(units, plainTextUnits(base));
-    cursor = match.index + match[0].length;
+    else appendLayoutUnits(units, plainTextUnits(base, measureLatinWord));
+    cursor = close + 1;
+    searchFrom = cursor;
   }
 
-  appendLayoutUnits(units, plainTextUnits(text.slice(cursor)));
+  appendLayoutUnits(units, plainTextUnits(text.slice(cursor), measureLatinWord));
   return units;
 }
 
 function splitParagraphIntoColumns(units: LayoutUnit[]): LayoutUnit[][] {
   const columns: LayoutUnit[][] = [];
   let current: LayoutUnit[] = [];
-  let currentCharacterCount = 0;
+  let currentAdvanceEm = 0;
 
   const flush = () => {
     if (!current.length) return;
     columns.push(current);
     current = [];
-    currentCharacterCount = 0;
+    currentAdvanceEm = 0;
   };
 
-  for (const unit of units) {
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
     const characters = Array.from(unit.text);
     const firstChar = characters[0];
     const lastChar = characters[characters.length - 1];
-    const unitLength = unitCharacterCount(unit);
+    const unitLength = unitAdvanceEm(unit);
     if (!firstChar) continue;
     if (unit.text === "\n") {
       flush();
       continue;
     }
 
-    if (currentCharacterCount + unitLength > CHARS_PER_COLUMN) {
+    if (unit.kind === "latin-word-space") {
+      const nextUnit = units[index + 1];
+      const nextWordAdvance = nextUnit ? unitAdvanceEm(nextUnit) : 0;
+      if (currentAdvanceEm === 0 || currentAdvanceEm + unitLength + nextWordAdvance > CHARS_PER_COLUMN + 1e-8) {
+        // Keep the original U+0020 in the layout data, but do not paint a
+        // leading or trailing gap when a complete sideways word wraps.
+        current.push({ ...unit, advanceEm: 0 });
+        continue;
+      }
+    }
+
+    if (currentAdvanceEm + unitLength > CHARS_PER_COLUMN + 1e-8) {
       if (isLineStartKinsoku(firstChar) && current.length > 0) {
         const last = current.pop();
-        if (last) currentCharacterCount -= unitCharacterCount(last);
+        if (last) currentAdvanceEm -= unitAdvanceEm(last);
         flush();
         if (last) {
           current.push(last);
-          currentCharacterCount += unitCharacterCount(last);
+          currentAdvanceEm += unitAdvanceEm(last);
         }
         current.push(unit);
-        currentCharacterCount += unitLength;
+        currentAdvanceEm += unitLength;
         continue;
       }
       flush();
     }
 
-    if (currentCharacterCount + unitLength === CHARS_PER_COLUMN && isLineEndKinsoku(lastChar)) flush();
+    if (Math.abs(currentAdvanceEm + unitLength - CHARS_PER_COLUMN) < 1e-8 && isLineEndKinsoku(lastChar)) flush();
     current.push(unit);
-    currentCharacterCount += unitLength;
+    currentAdvanceEm += unitLength;
   }
 
   flush();
@@ -152,7 +341,11 @@ function splitParagraphIntoColumns(units: LayoutUnit[]): LayoutUnit[][] {
 }
 
 /** Plain-text pagination for user-authored notes. A literal LF starts a new vertical paragraph. */
-export function splitEditorNoteIntoPages(text: string, heading: string): LayoutUnit[][][] {
+export function splitEditorNoteIntoPages(
+  text: string,
+  heading: string,
+  measureLatinWord?: LatinWordMeasurer,
+): LayoutUnit[][][] {
   const normalized = text.replace(/\r\n?/gu, "\n");
   const columns: LayoutUnit[][] = [];
   for (const paragraph of normalized.split("\n")) {
@@ -163,7 +356,7 @@ export function splitEditorNoteIntoPages(text: string, heading: string): LayoutU
     const startsWithOpeningQuote = paragraph.startsWith("「") || paragraph.startsWith("『");
     const units = [
       ...(!startsWithOpeningQuote ? [{ type: "text" as const, text: "　" }] : []),
-      ...plainTextUnits(paragraph),
+      ...plainTextUnits(paragraph, measureLatinWord),
     ];
     columns.push(...splitParagraphIntoColumns(units));
   }
@@ -180,7 +373,13 @@ export function splitEditorNoteIntoPages(text: string, heading: string): LayoutU
   return pages;
 }
 
-export function splitTextIntoColumns(text: string, enableRuby = BODY_RUBY_ENABLED): LayoutUnit[][] {
+export function splitTextIntoColumns(
+  text: string,
+  enableRuby = BODY_RUBY_ENABLED,
+  paragraphIndent?: number,
+  firstParagraphIndent?: number,
+  measureLatinWord?: LatinWordMeasurer,
+): LayoutUnit[][] {
   const units: LayoutUnit[] = [];
   const paragraphs = text
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
@@ -190,29 +389,160 @@ export function splitTextIntoColumns(text: string, enableRuby = BODY_RUBY_ENABLE
   paragraphs.forEach((paragraph, index) => {
     if (index > 0) units.push({ type: "text", text: "\n" });
     const normalizedParagraph = paragraph.replace(/^　+/, "");
-    if (!normalizedParagraph.startsWith("「")) units.push({ type: "text", text: "　" });
-    appendLayoutUnits(units, textToLayoutUnits(normalizedParagraph, enableRuby));
+    const explicitIndent = index === 0 && firstParagraphIndent !== undefined
+      ? firstParagraphIndent
+      : paragraphIndent;
+    const indent = explicitIndent ?? (normalizedParagraph.startsWith("「") ? 0 : 1);
+    if (indent > 0) units.push({ type: "text", text: "　".repeat(indent) });
+    appendLayoutUnits(units, textToLayoutUnits(normalizedParagraph, enableRuby, measureLatinWord));
   });
 
   return splitParagraphIntoColumns(units);
 }
 
-export function splitTextIntoPages(text: string, enableRuby = BODY_RUBY_ENABLED): LayoutUnit[][][] {
-  const columns = splitTextIntoColumns(text, enableRuby);
-  const pages: LayoutUnit[][][] = [];
-  for (let index = 0; index < columns.length; index += COLUMNS_PER_PAGE) {
-    pages.push(columns.slice(index, index + COLUMNS_PER_PAGE));
+export function splitAozoraTextIntoPages(
+  text: string,
+  startingPageNumber = 1,
+  enableRuby = BODY_RUBY_ENABLED,
+  measureLatinWord?: LatinWordMeasurer,
+): AozoraBodyPage[] {
+  const pages: AozoraBodyPage[] = [];
+  let currentColumns: LayoutUnit[][] = [];
+  let currentAlignment: AozoraBodyPage["alignment"] = "start";
+  let blockIndent: number | undefined;
+  let nextIndent: number | undefined;
+
+  const pushPage = (includeEmpty = false) => {
+    if (currentColumns.length === 0 && !includeEmpty) return;
+    pages.push({ columns: currentColumns, alignment: currentAlignment });
+    currentColumns = [];
+    currentAlignment = "start";
+  };
+
+  const appendColumns = (columns: LayoutUnit[][]) => {
+    const pending = [...columns];
+    for (let index = 0; index < pending.length; index += 1) {
+      let column = pending[index];
+      if (!column) continue;
+
+      while (column.length > 0 && isLineStartKinsoku(Array.from(column[0]?.text ?? "")[0] ?? "")) {
+        const previousContainer = currentColumns.length > 0
+          ? currentColumns
+          : [...pages].reverse().find((page) => page.columns.length > 0)?.columns;
+        const previousColumn = previousContainer?.at(-1);
+        if (!previousColumn?.length) break;
+
+        const moved = previousColumn.pop();
+        if (!moved) break;
+        if (previousColumn.length === 0) previousContainer?.pop();
+        const reflowed = splitParagraphIntoColumns([moved, ...column]);
+        pending.splice(index, 1, ...reflowed);
+        column = pending[index] ?? [];
+      }
+
+      if (currentColumns.length === COLUMNS_PER_PAGE) pushPage();
+      currentColumns.push(column);
+    }
+  };
+
+  for (const token of tokenizeAozoraText(text)) {
+    if (token.type === "text") {
+      appendColumns(splitTextIntoColumns(token.text, enableRuby, blockIndent, nextIndent, measureLatinWord));
+      nextIndent = undefined;
+      continue;
+    }
+
+    if (token.type === "footnotes") {
+      for (const entry of token.entries) {
+        const noteColumns = splitTextIntoColumns(`${entry.marker}${entry.text}`, enableRuby, 1, 0, measureLatinWord);
+        if (noteColumns.length > 1) {
+          for (const column of noteColumns.slice(1)) column.unshift({ type: "text", text: "　　　" });
+        }
+        appendColumns(noteColumns);
+      }
+      continue;
+    }
+
+    if (token.type === "column-break") {
+      // A column boundary is represented by the independently laid out text
+      // segment on either side of this token.
+      continue;
+    }
+
+    if (token.type === "indent") {
+      if (token.persistent) blockIndent = token.characters;
+      else nextIndent = token.characters;
+      continue;
+    }
+
+    if (token.type === "indent-end") {
+      blockIndent = undefined;
+      nextIndent = undefined;
+      continue;
+    }
+
+    if (token.type === "end-of-body") break;
+
+    if (token.type === "align-center") {
+      if (currentColumns.length > 0) pushPage();
+      currentAlignment = "center";
+      continue;
+    }
+
+    // Aozora asks readers to ignore a page-break note when layout has already
+    // placed it at the beginning of a page. This also avoids a stray blank page
+    // when a note follows an exact 16-column boundary.
+    if (currentColumns.length === 0) continue;
+    pushPage();
+
+    const nextPageNumber = startingPageNumber + pages.length;
+    const needsLeftPage = token.kind === "left-page" && nextPageNumber % 2 !== 0;
+    const needsRightPage = token.kind === "right-page" && nextPageNumber % 2 === 0;
+    if (needsLeftPage || needsRightPage) {
+      pages.push({ columns: [], alignment: "start" });
+    }
   }
-  if (pages.length === 0) pages.push([]);
+
+  if (currentColumns.length > 0) pushPage();
+  if (pages.length === 0) pushPage(true);
   return pages;
 }
 
-export function estimateBodyPageCount(text: string): number {
-  return splitTextIntoPages(text).length;
+export function padBodyColumnsForPage(
+  columns: LayoutUnit[][],
+  alignment: "start" | "center",
+  hasHeading = false,
+): Array<LayoutUnit[] | null> {
+  const capacity = COLUMNS_PER_PAGE - (hasHeading ? 1 : 0);
+  const missing = Math.max(0, capacity - columns.length);
+  // DOM columns use row-reverse, so leading slots appear at the visual right.
+  // A normal page therefore has no leading blanks and keeps its text at right.
+  const visualRightBlanks = alignment === "center" ? Math.floor(missing / 2) : 0;
+  const visualLeftBlanks = missing - visualRightBlanks;
+  return [
+    ...Array(visualRightBlanks).fill(null),
+    ...columns,
+    ...Array(visualLeftBlanks).fill(null),
+  ];
+}
+
+export function hasUnresolvedAozoraText(pages: readonly AozoraBodyPage[]): boolean {
+  const text = pages.flatMap((page) => page.columns.flatMap((column) => column.map((unit) => unit.text))).join("");
+  return text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER) ||
+    pages.some((page) => page.columns.some((column) => column.some((unit) => unit.overflow === true)));
+}
+
+export function splitTextIntoPages(text: string, enableRuby = BODY_RUBY_ENABLED): LayoutUnit[][][] {
+  return splitAozoraTextIntoPages(text, 1, enableRuby).map((page) => page.columns);
+}
+
+export function estimateBodyPageCount(text: string, startingPageNumber = 1): number {
+  return splitAozoraTextIntoPages(text, startingPageNumber).length;
 }
 
 function estimateTocColumnsForLabel(title: string, author: string | undefined, pageNumber: number): number {
-  const authorPart = author?.trim() ? `${author.trim()}　` : "";
+  const displayAuthor = author?.trim() ? formatAozoraAuthorDisplayName(author).trim() : "";
+  const authorPart = displayAuthor ? `${displayAuthor}　` : "";
   const entryLength = Array.from(`${title}　${authorPart}${pageNumber}`).length;
   const lineHeightMm = TOC_FONT_SIZE_PT * 25.4 / 72 * TOC_LINE_HEIGHT;
   const charsPerColumn = Math.max(1, Math.floor(TOC_CONTENT_HEIGHT_MM / lineHeightMm));
@@ -390,6 +720,7 @@ export function calculateFinishedBookLayout(
   workPageCounts: number[],
   layoutVersion: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
   rawEditorNotes?: EditorNotesV1,
+  measureLatinWord?: LatinWordMeasurer,
 ): FinishedBookLayout | null {
   if (
     works.length === 0 ||
@@ -403,11 +734,11 @@ export function calculateFinishedBookLayout(
   if (!parsedNotes.ok) return null;
   const editorNotes = parsedNotes.value;
   const introductionPages = editorNotes?.introduction
-    ? splitEditorNoteIntoPages(editorNotes.introduction, "はじめに")
+    ? splitEditorNoteIntoPages(editorNotes.introduction, "はじめに", measureLatinWord)
     : [];
   const closingHeading = editorNotes?.closing?.kind === "ending" ? "おわりに" : "あとがき";
   const closingPages = editorNotes?.closing
-    ? splitEditorNoteIntoPages(editorNotes.closing.text, closingHeading)
+    ? splitEditorNoteIntoPages(editorNotes.closing.text, closingHeading, measureLatinWord)
     : [];
   const bodyPageCount = workPageCounts.reduce((sum, count) => sum + count, 0);
   const sourcePageCount = Math.ceil(works.length / SOURCE_WORKS_PER_PAGE);

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Upload } from "tus-js-client";
 
 import { bookLayoutKey, loadBookData, type BookData } from "@/lib/book";
+import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 import { isSubmissionPageCount } from "@/lib/production";
 import { createOrderTusHeaders, inspectOrderTusCredentials } from "@/lib/order-tus";
 import { getSupabasePublicCredential } from "@/lib/supabase-public-credential";
@@ -831,7 +832,7 @@ export default function OrderPage() {
         <p className="mt-1">編者：{book.editor}</p>
         <p className="mt-2 font-medium">収録作品：{book.works.length}作品</p>
         <ol className="mt-2 space-y-1 text-sm text-stone-700">
-          {book.works.map((work, index) => <li className="break-words" key={`${work.id}-${index}`}><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {work.author || "作者情報なし"}</li>)}
+          {book.works.map((work, index) => <li className="break-words" key={`${work.id}-${index}`}><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</li>)}
         </ol>
         {book.editorNotes ? (
           <section className="mt-4 rounded-lg border border-stone-200 bg-white p-4" aria-labelledby="order-editor-notes-heading">

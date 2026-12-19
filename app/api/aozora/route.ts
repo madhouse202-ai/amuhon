@@ -4,6 +4,7 @@ import { timingSafeEqual } from "node:crypto";
 import { estimateBodyPageCount } from "@/lib/book-layout";
 import { resolveAozoraEditionByXhtmlUrl } from "@/lib/aozora-edition.ts";
 import { createAozoraCommercialRightsSnapshot } from "@/lib/aozora-commercial-rights.ts";
+import { replaceAozoraGaijiImages } from "@/lib/aozora-text.ts";
 
 type TextPart = {
   type: "text";
@@ -115,6 +116,11 @@ function parseMainTextHtml(html: string, includeRuby = false): string {
     ""
   );
 
+  // Convert gaiji images before ruby handling. Aozora can put the gaiji image
+  // inside <ruby>; stripping that markup first would silently lose its alt
+  // description and the ruby reading together.
+  text = replaceAozoraGaijiImages(text, decodeHtml);
+
   // /final 専用: HTMLルビを青空文庫の注記形式にして読みを保持する。
   // 通常のAPI利用者には従来どおり親文字だけを返す。
   if (includeRuby) {
@@ -163,7 +169,13 @@ function parseMainTextHtml(html: string, includeRuby = false): string {
  * HTML解析後に残った青空文庫注記の読みだけを除き、親文字を保持する。
  */
 function removeRubyAnnotations(text: string): string {
-  return text
+  const protectedAnnotations: string[] = [];
+  const protectedText = text.replace(/※?［＃[^］\r\n]*］/gu, (annotation) => {
+    const marker = `\u0000AOZORA_NOTE_${protectedAnnotations.length}\u0000`;
+    protectedAnnotations.push(annotation);
+    return marker;
+  });
+  return protectedText
     // 青空文庫の注記形式：｜親文字《読み》
     .replace(/｜([^《\n]+)《[^》\n]*》/g, "$1")
     // 直前の文字に続くルビ形式：漢字《かんじ》
@@ -174,6 +186,7 @@ function removeRubyAnnotations(text: string): string {
       const inside = match.slice(1, -1);
       return /^[ぁ-ゖァ-ヺー・ゔゕゖ]+$/.test(inside) ? "" : match;
     })
+    .replace(/\u0000AOZORA_NOTE_(\d+)\u0000/gu, (_match, index: string) => protectedAnnotations[Number(index)] ?? "")
     .trim();
 }
 

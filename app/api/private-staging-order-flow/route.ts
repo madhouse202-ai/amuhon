@@ -23,7 +23,7 @@ export async function POST(request: Request) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
     if (code === "private_staging_idempotency_mismatch") return fail(409, "同じ送信キーに別の注文内容が割り当てられています。新しい注文内容で開始してください。");
-    if (code.startsWith("private_staging_candidate") || code === "private_staging_source_changed") return fail(409, "選択した作品は初期30作家の本人限定テスト対象外、または管理者によりNG停止されています。");
+    if (code.startsWith("private_staging_candidate") || code === "private_staging_source_changed") return fail(409, "選択した作品は現行権利台帳のA候補ではないか、権利情報の変更または利用停止があります。");
     if (code === "private_staging_order_flow_disabled") return fail(404, "本人限定テスト期間外または設定対象外です。");
     return fail(503, "本人限定の注文記録を作成できませんでした。");
   }

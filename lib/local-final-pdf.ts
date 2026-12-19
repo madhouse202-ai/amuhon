@@ -274,6 +274,12 @@ export const LOCAL_FINAL_PDF_DIAGNOSTIC_CODES = {
   layoutSheetCountFailure: "LAYOUT_SHEET_COUNT_FAILURE",
   layoutRubyFailure: "LAYOUT_RUBY_FAILURE",
   layoutBodyFailure: "LAYOUT_BODY_LAYOUT_FAILURE",
+  layoutBodyColumnCountFailure: "LAYOUT_BODY_COLUMN_COUNT_FAILURE",
+  layoutBodyAdvanceFailure: "LAYOUT_BODY_ADVANCE_FAILURE",
+  layoutBodyWritingModeFailure: "LAYOUT_BODY_WRITING_MODE_FAILURE",
+  layoutBodyTextOrientationFailure: "LAYOUT_BODY_TEXT_ORIENTATION_FAILURE",
+  layoutBodyTypographyFailure: "LAYOUT_BODY_TYPOGRAPHY_FAILURE",
+  layoutLatinWordSpacingFailure: "LAYOUT_LATIN_WORD_SPACING_FAILURE",
   aozoraRequestObserved: "AOZORA_REQUEST_OBSERVED",
   aozoraRequestFailedObserved: "AOZORA_REQUEST_FAILED_OBSERVED",
   aozoraHttpErrorObserved: "AOZORA_HTTP_ERROR_OBSERVED",
@@ -728,6 +734,19 @@ export async function renderLocalFinalBodyPdf(
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutFailure);
         throw new Error("composition_not_ready");
       }
+      const latinSpacing = await layoutRoot.evaluate((element) => ({
+        validated: element.getAttribute("data-latin-spacing-validated"),
+        pairCount: Number(element.getAttribute("data-latin-spacing-pair-count")),
+        maxGapErrorPx: Number(element.getAttribute("data-latin-spacing-max-gap-error-px")),
+        maxRunWidthErrorPx: Number(element.getAttribute("data-latin-spacing-max-run-width-error-px")),
+      }));
+      if (latinSpacing.validated !== "true" || !Number.isSafeInteger(latinSpacing.pairCount) ||
+          latinSpacing.pairCount < 1 || !Number.isFinite(latinSpacing.maxGapErrorPx) ||
+          latinSpacing.maxGapErrorPx > 0.25 || !Number.isFinite(latinSpacing.maxRunWidthErrorPx) ||
+          latinSpacing.maxRunWidthErrorPx > 0.25) {
+        reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutLatinWordSpacingFailure);
+        throw new Error("latin_word_spacing_geometry_mismatch");
+      }
       if (!Number.isSafeInteger(composedPageCount) || composedPageCount <= 0 ||
           (expectedPageCount !== null && composedPageCount !== expectedPageCount)) {
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutPageCountFailure);
@@ -738,6 +757,17 @@ export async function renderLocalFinalBodyPdf(
       if (sheets !== composedPageCount + 2) {
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutSheetCountFailure);
         throw new Error("print_sheet_count_mismatch");
+      }
+      const gaijiImageState = await page.locator(".print-character-cell__gaiji").evaluateAll((images) => ({
+        count: images.length,
+        unreadyCount: images.filter((image) => {
+          const element = image as HTMLImageElement;
+          return !element.complete || element.naturalWidth !== 16 || element.naturalHeight !== 16;
+        }).length,
+      }));
+      if (gaijiImageState.unreadyCount > 0) {
+        reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyFailure);
+        throw new Error("gaiji_image_not_ready");
       }
       const rubyCount = await page.locator(".print-character-cell__ruby").count();
       if (options.requireRubyNodes && rubyCount === 0) {
@@ -757,17 +787,27 @@ export async function renderLocalFinalBodyPdf(
             textOrientation: firstStyle?.textOrientation ?? "",
             fontFamily: firstStyle?.fontFamily ?? "",
             overflowColumns: columns.filter((column) => {
-              const count = Array.from(column.querySelectorAll<HTMLElement>(".print-character-cell"))
-                .reduce((sum, cell) => sum + Number(cell.dataset.unitCharacterCount), 0);
-              return !Number.isFinite(count) || count > 40;
+              const advanceEm = Array.from(column.querySelectorAll<HTMLElement>(".print-character-cell"))
+                .reduce((sum, cell) => sum + Number(cell.dataset.unitAdvanceEm), 0);
+              return !Number.isFinite(advanceEm) || advanceEm > 40 + 1e-8;
             }).length,
           };
         }));
-        if (bodyLayouts.length === 0 || bodyLayouts.some((layout) =>
-          layout.columnCount !== 16 || layout.overflowColumns !== 0 ||
-          layout.writingMode !== "vertical-rl" || layout.textOrientation !== "mixed" ||
-          layout.typography !== bodyTypography)) {
-          reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyFailure);
+        const bodyLayoutFailureCode = bodyLayouts.length === 0
+          ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyFailure
+          : bodyLayouts.some((layout) => layout.columnCount !== 16)
+            ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyColumnCountFailure
+            : bodyLayouts.some((layout) => layout.overflowColumns !== 0)
+              ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyAdvanceFailure
+              : bodyLayouts.some((layout) => layout.writingMode !== "vertical-rl")
+                ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyWritingModeFailure
+                : bodyLayouts.some((layout) => layout.textOrientation !== "mixed")
+                  ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyTextOrientationFailure
+                  : bodyLayouts.some((layout) => layout.typography !== bodyTypography)
+                    ? LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutBodyTypographyFailure
+                    : null;
+        if (bodyLayoutFailureCode) {
+          reportDiagnosticCode(options.onDiagnosticCode, bodyLayoutFailureCode);
           throw new Error("body_layout_mismatch");
         }
       }

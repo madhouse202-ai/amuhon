@@ -196,6 +196,7 @@ export async function POST(request: Request) {
       xhtmlUrl: work.xhtmlUrl,
       contributors: work.contributors.map(({ name, role }) => ({ name, role })),
       sourceMetadata: work.sourceMetadata,
+      textStyle: work.textStyle,
       sourceSha256: work.sourceSha256,
       catalogRights: createAozoraCommercialRightsSnapshot(work, {
         fetchedAt: resolved.catalogFetchedAt,
