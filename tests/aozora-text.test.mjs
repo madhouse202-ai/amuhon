@@ -17,6 +17,7 @@ import {
   padBodyColumnsForPage,
   splitAozoraTextIntoPages,
   splitEditorNoteIntoPages,
+  splitMeasuredLatinWord,
   splitTextIntoColumns,
   splitTextIntoPages,
   unitCharacterCount,
@@ -112,6 +113,7 @@ test("verified JIS cells, explicit Unicode, and decomposed accents are converted
   assert.equal(withFigureAlt, "〔画像：挿絵の説明〕");
   const unresolved = splitAozoraTextIntoPages("前※［＃未収録の字形、2-94-94］後");
   assert.ok(printedText(unresolved[0]).includes(UNRESOLVED_AOZORA_GAIJI_MARKER));
+  assert.match(printedText(unresolved[0]), /未収録の字形、2-94-94/u, "the source annotation remains available for diagnosis");
   assert.equal(hasUnresolvedAozoraText(unresolved), true, "unknown cells stay visible and block printing");
   assert.doesNotMatch(`${text}${withHtmlGaiji}`, /［＃|※/u);
 });
@@ -306,6 +308,32 @@ test("Latin word wraps do not leave a full-width or visible leading space", () =
   assert.equal(space?.text, " ", "source whitespace remains represented");
   assert.equal(space?.advanceEm, 0, "a line break suppresses only the painted gap");
   assert.ok(columns[1]?.map((unit) => unit.text).join("").endsWith("word"));
+});
+
+test("unmeasured long Latin words do not trigger a character-count overflow warning", () => {
+  const source = `${"a".repeat(41)} word`;
+  const pages = splitAozoraTextIntoPages(source, 1, true, () => undefined);
+  assert.equal(hasUnresolvedAozoraText(pages), false, "measurement-pending layout is not treated as a real overflow");
+  assert.equal(pages.flatMap((page) => page.columns.flat()).map((unit) => unit.text).join(""), `　${source}`);
+});
+
+test("measured long Latin words wrap at grapheme-safe column boundaries without altering source text", () => {
+  const source = `${"a".repeat(41)}e\u0301${"b".repeat(6)}`;
+  const measure = (word) => ({
+    advanceEm: Array.from(new Intl.Segmenter("und", { granularity: "grapheme" }).segment(word)).length,
+  });
+  const split = splitMeasuredLatinWord(source, measure);
+  assert.ok(split);
+  assert.equal(split.map((segment) => segment.text).join(""), source);
+  assert.ok(split.every((segment) => segment.measurement.advanceEm <= 40));
+  assert.ok(split.every((segment) => !segment.text.endsWith("e") || segment.text === source), "combining marks stay with their base grapheme");
+
+  const pages = splitAozoraTextIntoPages(source, 1, true, measure);
+  const units = pages.flatMap((page) => page.columns.flat());
+  const latin = units.filter((unit) => unit.kind === "latin-word");
+  assert.equal(latin.map((unit) => unit.text).join(""), source);
+  assert.ok(latin.every((unit) => unit.advanceEm <= 40 && unit.overflow !== true));
+  assert.equal(hasUnresolvedAozoraText(pages), false);
 });
 
 test("one-em Latin spaces keep PDF column validation based on actual advance", () => {

@@ -239,7 +239,8 @@ export function tokenizeAozoraText(text: string): AozoraTextToken[] {
     } else if (note === "ページの左右中央") {
       tokens.push({ type: "align-center" });
     } else if (match[0].startsWith("※")) {
-      appendText(tokens, decodeAozoraGaijiDescription(rawNote) ?? UNRESOLVED_AOZORA_GAIJI_MARKER);
+      const decoded = decodeAozoraGaijiDescription(rawNote);
+      appendText(tokens, decoded ?? `${UNRESOLVED_AOZORA_GAIJI_MARKER}（※［＃${rawNote}］）`);
     } else if (note === "改段") {
       tokens.push({ type: "column-break" });
     } else if (note === "本文終わり") {
@@ -271,7 +272,7 @@ export function tokenizeAozoraText(text: string): AozoraTextToken[] {
 }
 
 export function formatAozoraGaijiFallback(altText: string): string {
-  return decodeAozoraGaijiDescription(altText) ?? UNRESOLVED_AOZORA_GAIJI_MARKER;
+  return decodeAozoraGaijiDescription(altText) ?? `${UNRESOLVED_AOZORA_GAIJI_MARKER}${altText ? `（${altText}）` : ""}`;
 }
 
 export function replaceAozoraGaijiImages(

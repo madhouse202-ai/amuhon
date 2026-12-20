@@ -55,6 +55,43 @@ const TOC_CONTENT_HEIGHT_MM = 124; // A6 148mm page with 12mm top/bottom padding
 const TOC_ENTRY_GAP_MM = 3;
 const TOC_COLUMN_WIDTH_MM = TOC_FONT_SIZE_PT * 25.4 / 72 * TOC_LINE_HEIGHT;
 
+const MAX_LATIN_RUN_ADVANCE_EM = CHARS_PER_COLUMN;
+
+export function segmentLatinGraphemes(value: string): string[] {
+  if (typeof Intl.Segmenter === "function") {
+    return Array.from(new Intl.Segmenter("und", { granularity: "grapheme" }).segment(value), (part) => part.segment);
+  }
+  return Array.from(value);
+}
+
+/** Split only when real rendered-font measurements are available. Source text is never changed. */
+export function splitMeasuredLatinWord(
+  word: string,
+  measure: LatinWordMeasurer,
+): Array<{ text: string; measurement: LatinWordMeasurement }> | null {
+  const graphemes = segmentLatinGraphemes(word);
+  const segments: Array<{ text: string; measurement: LatinWordMeasurement }> = [];
+  let start = 0;
+  while (start < graphemes.length) {
+    let candidate = "";
+    let best: { text: string; measurement: LatinWordMeasurement; end: number } | undefined;
+    for (let end = start; end < graphemes.length; end += 1) {
+      candidate += graphemes[end];
+      const measured = measure(candidate);
+      const measurement = typeof measured === "number"
+        ? (Number.isFinite(measured) && measured > 0 ? { advanceEm: measured } : undefined)
+        : measured && Number.isFinite(measured.advanceEm) && measured.advanceEm > 0 ? measured : undefined;
+      if (measurement && measurement.advanceEm <= MAX_LATIN_RUN_ADVANCE_EM + 1e-8) {
+        best = { text: candidate, measurement, end };
+      } else break;
+    }
+    if (!best) return null;
+    segments.push({ text: best.text, measurement: best.measurement });
+    start = best.end + 1;
+  }
+  return segments.length > 1 ? segments : null;
+}
+
 export function unitCharacterCount(unit: LayoutUnit): number {
   return Array.from(unit.text).length;
 }
@@ -215,10 +252,28 @@ function plainTextUnits(text: string, measureLatinWord?: LatinWordMeasurer): Lay
         ...(advanceEm !== undefined ? { advanceEm } : {}),
         ...(measurement?.leadingBearingEm !== undefined ? { leadingBearingEm: measurement.leadingBearingEm } : {}),
         ...(measurement?.trailingBearingEm !== undefined ? { trailingBearingEm: measurement.trailingBearingEm } : {}),
-        ...(advanceEm !== undefined
-          ? (advanceEm > CHARS_PER_COLUMN + 1e-8 ? { overflow: true } : {})
-          : (length > CHARS_PER_COLUMN ? { overflow: true } : {})),
       });
+      if (advanceEm !== undefined && advanceEm > MAX_LATIN_RUN_ADVANCE_EM + 1e-8) {
+        const segments = measureLatinWord ? splitMeasuredLatinWord(word, measureLatinWord) : null;
+        if (segments) {
+          units.splice(units.length - 1, 1, ...segments.map((segment) => ({
+            type: "text" as const,
+            text: segment.text,
+            orientation: "sideways" as const,
+            kind: "latin-word" as const,
+            advanceEm: segment.measurement.advanceEm,
+            ...(segment.measurement.leadingBearingEm !== undefined ? { leadingBearingEm: segment.measurement.leadingBearingEm } : {}),
+            ...(segment.measurement.trailingBearingEm !== undefined ? { trailingBearingEm: segment.measurement.trailingBearingEm } : {}),
+          })));
+        } else {
+          units[units.length - 1] = { ...units.at(-1)!, overflow: true };
+        }
+      } else if (advanceEm === undefined && !measureLatinWord && length > CHARS_PER_COLUMN) {
+        // Callers without a rendered-font measurer may use this as a conservative
+        // estimate. The interactive final page always supplies a callback and
+        // waits for actual measurements before enabling print/order actions.
+        units[units.length - 1] = { ...units.at(-1)!, overflow: true };
+      }
       cursor = next;
       continue;
     }

@@ -32,11 +32,11 @@ import {
   CHARS_PER_COLUMN,
   calculateFinishedBookLayout,
   groupLayoutUnitsForRendering,
-  hasUnresolvedAozoraText,
   padBodyColumnsForPage,
   SOURCE_WORKS_PER_PAGE,
   splitEditorNoteIntoPages,
   splitAozoraTextIntoPages,
+  segmentLatinGraphemes,
   unitAdvanceEm,
   unitCharacterCount,
   type LayoutUnit,
@@ -44,6 +44,7 @@ import {
   type LatinWordMeasurer,
   type TocEntry,
 } from "@/lib/book-layout";
+import { decodeAozoraGaijiDescription, UNRESOLVED_AOZORA_GAIJI_MARKER } from "@/lib/aozora-text";
 
 /* =========================================================
    基本設定
@@ -176,9 +177,6 @@ async function measureLatinWordsInRenderedFont(
       if (!Number.isFinite(canvasAdvancePx) || Math.abs(canvasAdvancePx - inlineAdvancePx) > 0.25) {
         throw new Error("latin_measure_canvas_advance_mismatch");
       }
-      if (canvasAdvancePx > CHARS_PER_COLUMN * fontSizePx) {
-        throw new Error("latin_measure_run_overflow");
-      }
       if (!Number.isFinite(inkMetrics.actualBoundingBoxLeft)) throw new Error("latin_measure_canvas_left_not_finite");
       if (!Number.isFinite(inkMetrics.actualBoundingBoxRight)) throw new Error("latin_measure_canvas_right_not_finite");
       if (inkMetrics.actualBoundingBoxRight <= 0) throw new Error("latin_measure_canvas_right_empty");
@@ -212,6 +210,38 @@ async function measureLatinWordsInRenderedFont(
         leadingBearingEm: (minInkX / inkRasterScale - rasterPaddingPx) / fontSizePx,
         trailingBearingEm: (rasterPaddingPx + canvasAdvancePx - (maxInkX + 1) / inkRasterScale) / fontSizePx,
       };
+    }
+
+    // Long words are not fatal by themselves. Premeasure grapheme-safe
+    // substrings so the shared layout can wrap them at actual column width.
+    for (const word of words) {
+      if ((measurements[word]?.advanceEm ?? 0) <= CHARS_PER_COLUMN + 1e-8) continue;
+      const graphemes = segmentLatinGraphemes(word);
+      for (let start = 0; start < graphemes.length; start += 1) {
+        let candidate = "";
+        for (let end = start; end < graphemes.length; end += 1) {
+          candidate += graphemes[end];
+          const knownMeasurement = measurements[candidate];
+          if (knownMeasurement) {
+            if (knownMeasurement.advanceEm > CHARS_PER_COLUMN + 1e-8) break;
+            continue;
+          }
+          context.setTransform(1, 0, 0, 1, 0, 0);
+          context.font = canvasFont;
+          context.textAlign = "left";
+          context.textBaseline = "alphabetic";
+          context.direction = "ltr";
+          const metrics = context.measureText(candidate);
+          const advanceEm = metrics.width / fontSizePx;
+          if (!Number.isFinite(advanceEm) || advanceEm <= 0) throw new Error("latin_measure_fragment_invalid");
+          measurements[candidate] = {
+            advanceEm,
+            leadingBearingEm: (metrics.actualBoundingBoxLeft ?? 0) / fontSizePx,
+            trailingBearingEm: (metrics.width - (metrics.actualBoundingBoxRight ?? metrics.width)) / fontSizePx,
+          };
+          if (advanceEm > CHARS_PER_COLUMN + 1e-8) break;
+        }
+      }
     }
     return measurements;
   } finally {
@@ -1061,8 +1091,41 @@ export default function FinalPage() {
   };
 
   const measureLatinWord: LatinWordMeasurer = (word) => latinWordAdvances?.[word];
-  const hasTextCompositionIssue = works.some((work) => !work.error && work.text.trim().length > 0 &&
-    hasUnresolvedAozoraText(splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord)));
+  const compositionIssues = works.flatMap((work) => {
+    if (work.error || !work.text.trim()) return [];
+    const pages = splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord);
+    const unresolvedNotes = [...work.text.matchAll(/※?［＃([^］\r\n]*)］/gu)]
+      .map((match) => ({ full: match[0], note: match[1] ?? "" }))
+      .filter(({ full, note }) => full.startsWith("※") && decodeAozoraGaijiDescription(note) === null);
+    const found: Array<{ workTitle: string; page: number; column: number; reason: string }> = [];
+    pages.forEach((page, pageIndex) => page.columns.forEach((column, columnIndex) => {
+      for (const unit of column) {
+        if (unit.text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER)) {
+          const annotation = unresolvedNotes.shift()?.full;
+          found.push({
+            workTitle: work.title,
+            page: pageIndex + 1,
+            column: columnIndex + 1,
+            reason: annotation
+              ? `未解決の外字注記 ${annotation}`
+              : unit.text.length > UNRESOLVED_AOZORA_GAIJI_MARKER.length
+                ? `未解決の外字 ${unit.text.slice(UNRESOLVED_AOZORA_GAIJI_MARKER.length)}`
+                : `本文中に ${UNRESOLVED_AOZORA_GAIJI_MARKER} が残っています`,
+          });
+        } else if (unit.overflow) {
+          const measuredAdvanceEm = unitAdvanceEm(unit);
+          found.push({
+            workTitle: work.title,
+            page: pageIndex + 1,
+            column: columnIndex + 1,
+            reason: `本文列幅を超える欧文「${Array.from(unit.text).slice(0, 60).join("")}${Array.from(unit.text).length > 60 ? "…" : ""}」（実測 ${measuredAdvanceEm.toFixed(2)}em／上限 ${CHARS_PER_COLUMN}em）`,
+          });
+        }
+      }
+    }));
+    return found;
+  });
+  const hasTextCompositionIssue = compositionIssues.length > 0;
   const hasLatinSpacingIssue = latinSpacingValidation !== null && !latinSpacingValidation.passed;
   const latinSpacingReady = latinSpacingValidation?.passed === true;
   const canPrint = Boolean(data && !loading && !error && !hasTextCompositionIssue && latinSpacingReady && works.length > 0 &&
@@ -1492,7 +1555,14 @@ export default function FinalPage() {
           <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。価格は入稿ファイルの検証後にサーバーで確定します。</p>
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
           <p className="mt-4 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
-          {hasTextCompositionIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">一部の外字を確認できないか、欧文の一語が本文列の幅を超えています。未確認の字形を印刷に進めないため、注文と印刷を停止しました。</p>}
+          {hasTextCompositionIssue && <section className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert" aria-label="本文の印刷前確認">
+            <p>本文に未解決の外字または列幅を超える欧文があるため、注文と印刷を停止しました。作品と該当箇所を確認してください。</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {compositionIssues.map((issue, index) => <li key={`${issue.workTitle}-${issue.page}-${issue.column}-${index}`}>
+                <strong>{issue.workTitle}</strong> · {issue.page}ページ目・{issue.column}列目 · {issue.reason}
+              </li>)}
+            </ul>
+          </section>}
           {hasLatinSpacingIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">欧文の語間を実際の描画位置で1emと確認できませんでした。印刷用データの作成を停止しました。</p>}
           {canPrint && (
             <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-label="完成した本の内容">

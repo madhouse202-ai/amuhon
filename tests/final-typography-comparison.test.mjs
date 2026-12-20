@@ -102,7 +102,7 @@ test("the production final page and print defaults are unchanged", async () => {
   assert.match(finalPage, /whiteSpace:\s*"nowrap"/);
   assert.match(finalPage, /groupLayoutUnitsForRendering\(column\)/);
   assert.match(finalPage, /insetInlineStart: `\$\{run\.inlineOffset\}em`/);
-  assert.match(finalPage, /inlineSize: `\$\{run\.characterCount\}em`/);
+  assert.match(finalPage, /inlineSize: `\$\{run\.advanceEm \?\? run\.characterCount\}em`/);
   assert.match(bookLayout, /CHARS_PER_COLUMN = 40/);
   assert.match(bookLayout, /COLUMNS_PER_PAGE = 16/);
   assert.match(css, /size: 105mm 148mm/);
