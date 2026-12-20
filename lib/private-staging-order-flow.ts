@@ -18,7 +18,13 @@ import { getPrivateStagingACandidateFacts } from "./private-staging-rights-candi
 import { getPrivateDemoScopeState } from "./private-demo-moderation.ts";
 import { isPrivateStagingDemoEnabled, PRIVATE_STAGING_SUPABASE_ORIGIN } from "./private-staging-demo.ts";
 import { createSupabaseServiceFetch, getSupabaseServiceCredential } from "./supabase-service-credential.ts";
-import { isPrivateStagingOrderFlowWithinOwnerOnlyWindow, type PrivateStagingOrderDraftInput } from "./private-staging-order-flow-contract.ts";
+import {
+  classifyPrivateStagingOrderConflict,
+  isSafePrivateStagingOrderKeyRotation,
+  isPrivateStagingOrderFlowWithinOwnerOnlyWindow,
+  type PrivateStagingOrderConflictState,
+  type PrivateStagingOrderDraftInput,
+} from "./private-staging-order-flow-contract.ts";
 import { summarizeEditorNotes } from "./editor-notes-summary.ts";
 
 export { parsePrivateStagingOrderDraft } from "./private-staging-order-flow-contract.ts";
@@ -122,12 +128,80 @@ function publicDraft(row: PrivateFlowRow) {
   return { id: row.order_id, status: row.status, createdAt: row.created_at };
 }
 
+export type PrivateStagingOrderInputComparison = {
+  sameTitle: boolean;
+  sameEditor: boolean;
+  samePageCount: boolean;
+  sameCover: boolean;
+  sameOrderedWorks: boolean;
+  sameServerSnapshot: boolean;
+};
+
+export class PrivateStagingIdempotencyMismatch extends Error {
+  readonly comparison: PrivateStagingOrderInputComparison;
+
+  constructor(comparison: PrivateStagingOrderInputComparison) {
+    super("private_staging_idempotency_mismatch");
+    this.name = "PrivateStagingIdempotencyMismatch";
+    this.comparison = comparison;
+  }
+}
+
+function compareOrderInputs(row: PrivateFlowRow, input: PrivateStagingOrderDraftInput, book: BookData): PrivateStagingOrderInputComparison {
+  return {
+    sameTitle: row.book_title === input.book.title,
+    sameEditor: row.editor_label === input.book.editor,
+    samePageCount: row.body_pdf_page_count === input.pageCount,
+    sameCover: row.cover_style === input.book.coverStyle && row.cover_color === input.book.coverColor,
+    sameOrderedWorks: row.work_ids.join("\u0000") === input.book.workIds.join("\u0000"),
+    sameServerSnapshot: stableJson(row.book_snapshot) === stableJson(book),
+  };
+}
+
 function sameOrderInputs(row: PrivateFlowRow, input: PrivateStagingOrderDraftInput, book: BookData): boolean {
-  return row.idempotency_key === input.idempotencyKey && row.book_title === input.book.title &&
-    row.editor_label === input.book.editor && row.body_pdf_page_count === input.pageCount &&
-    row.cover_style === input.book.coverStyle && row.cover_color === input.book.coverColor &&
-    row.work_ids.join("\u0000") === input.book.workIds.join("\u0000") &&
-    stableJson(row.book_snapshot) === stableJson(book);
+  return row.idempotency_key === input.idempotencyKey &&
+    Object.values(compareOrderInputs(row, input, book)).every(Boolean);
+}
+
+export async function inspectPrivateStagingOrderConflict(idempotencyKey: string): Promise<{
+  state: PrivateStagingOrderConflictState;
+  canStartWithNewKey: boolean;
+}> {
+  if (!isPrivateStagingOrderFlowEnabled()) throw new Error("private_staging_order_flow_disabled");
+  if (!UUID_V4.test(idempotencyKey)) return { state: "unknown", canStartWithNewKey: false };
+
+  const { data, error } = await serviceClient().from(TABLE).select("*").eq("idempotency_key", idempotencyKey).maybeSingle();
+  if (error) throw new Error("private_staging_order_flow_read_failed");
+  if (!data) return { state: "unknown", canStartWithNewKey: false };
+  const row = data as PrivateFlowRow;
+  if (!row.stripe_checkout_session_id) {
+    const state = classifyPrivateStagingOrderConflict({
+      status: row.status,
+      hasPaidAt: Boolean(row.paid_at),
+      hasCheckoutSession: false,
+    });
+    return {
+      state,
+      canStartWithNewKey: isSafePrivateStagingOrderKeyRotation(state),
+    };
+  }
+
+  const session = await stripeRequest(`checkout/sessions/${encodeURIComponent(row.stripe_checkout_session_id)}`);
+  const valid = validStripeSession(session, row, row.stripe_checkout_session_id);
+  const checkoutState = valid && session.status === "complete" && session.payment_status === "paid"
+    ? "paid"
+    : valid && session.status === "expired" && session.payment_status === "unpaid"
+      ? "expired_unpaid"
+      : valid && session.status === "open" && session.payment_status === "unpaid"
+        ? "open_unpaid"
+        : "unknown";
+  const state = classifyPrivateStagingOrderConflict({
+    status: row.status,
+    hasPaidAt: Boolean(row.paid_at),
+    hasCheckoutSession: true,
+    checkoutState,
+  });
+  return { state, canStartWithNewKey: isSafePrivateStagingOrderKeyRotation(state) };
 }
 
 function currentAWorkMap(catalog: AozoraRightsCatalogWork[], candidateFacts: Awaited<ReturnType<typeof getPrivateStagingACandidateFacts>>) {
@@ -269,7 +343,9 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
   if (existing.error) throw new Error("private_staging_order_flow_read_failed");
   if (existing.data) {
     const row = existing.data as PrivateFlowRow;
-    if (!sameOrderInputs(row, input, book)) throw new Error("private_staging_idempotency_mismatch");
+    if (!sameOrderInputs(row, input, book)) {
+      throw new PrivateStagingIdempotencyMismatch(compareOrderInputs(row, input, book));
+    }
     const latestModeration = await getPrivateDemoScopeState();
     if (selectedCandidates.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
       throw new Error("private_staging_candidate_ng");
@@ -303,7 +379,9 @@ export async function createPrivateStagingOrderDraft(input: PrivateStagingOrderD
     const raced = await db.from(TABLE).select("*").eq("idempotency_key", input.idempotencyKey).maybeSingle();
     if (!raced.data || raced.error) throw new Error("private_staging_order_flow_create_failed");
     const row = raced.data as PrivateFlowRow;
-    if (!sameOrderInputs(row, input, book)) throw new Error("private_staging_idempotency_mismatch");
+    if (!sameOrderInputs(row, input, book)) {
+      throw new PrivateStagingIdempotencyMismatch(compareOrderInputs(row, input, book));
+    }
     const latestModeration = await getPrivateDemoScopeState();
     if (selectedCandidates.some((work) => isPrivateDemoWorkBlocked(work!, latestModeration))) {
       throw new Error("private_staging_candidate_ng");

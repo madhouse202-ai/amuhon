@@ -3,6 +3,8 @@ import test from "node:test";
 
 import { LEGACY_ORDER_PRICE_VERSION, quoteOrderPrice } from "../lib/order-pricing.ts";
 import {
+  classifyPrivateStagingOrderConflict,
+  isSafePrivateStagingOrderKeyRotation,
   isPrivateStagingOrderFlowWithinOwnerOnlyWindow,
   parsePrivateStagingOrderDraft,
 } from "../lib/private-staging-order-flow-contract.ts";
@@ -97,6 +99,20 @@ test("private order boundary refuses customer contact fields and altered payload
   assert.equal(retry?.idempotencyKey, first?.idempotencyKey);
   assert.equal(retry?.book.workIds.join(","), first?.book.workIds.join(","));
   assert.notEqual(changed?.book.workIds.join(","), first?.book.workIds.join(","));
+});
+
+test("idempotency key rotation is allowed only when payment cannot still complete", () => {
+  assert.equal(isSafePrivateStagingOrderKeyRotation("unpaid_without_checkout"), true);
+  assert.equal(isSafePrivateStagingOrderKeyRotation("expired_unpaid_checkout"), true);
+  assert.equal(isSafePrivateStagingOrderKeyRotation("open_checkout"), false);
+  assert.equal(isSafePrivateStagingOrderKeyRotation("paid"), false);
+  assert.equal(isSafePrivateStagingOrderKeyRotation("unknown"), false);
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "files_ready", hasPaidAt: false, hasCheckoutSession: false }), "unpaid_without_checkout");
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "checkout_created", hasPaidAt: false, hasCheckoutSession: false }), "unknown");
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "files_ready", hasPaidAt: true, hasCheckoutSession: false }), "paid");
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "files_ready", hasPaidAt: false, hasCheckoutSession: true, checkoutState: "expired_unpaid" }), "expired_unpaid_checkout");
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "files_ready", hasPaidAt: false, hasCheckoutSession: true, checkoutState: "open_unpaid" }), "open_checkout");
+  assert.equal(classifyPrivateStagingOrderConflict({ status: "files_ready", hasPaidAt: false, hasCheckoutSession: true, checkoutState: "unknown" }), "unknown");
 });
 
 test("owner-only window expires after December 25 in JST and fails closed outside dev/test", () => {

@@ -8,6 +8,7 @@ import {
   isPrivateStagingOrderFlowEnabled,
   requestPrivateStagingOrderWorkerProcessing,
 } from "../../../../../../lib/private-staging-order-flow.ts";
+import { hasUnexpectedRequestBody } from "../../../../../../lib/admin-authorization.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!auth.allowed) return adminAuthFailureResponse(auth);
   const { id } = await context.params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id) ||
-      request.body !== null) {
+      await hasUnexpectedRequestBody(request)) {
     return fail(400, "指定注文を確認できません。");
   }
   try {

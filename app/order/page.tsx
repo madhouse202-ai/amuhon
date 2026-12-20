@@ -107,6 +107,7 @@ export default function OrderPage() {
   const [step, setStep] = useState<"form" | "confirm">("form");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [recoveryNotice, setRecoveryNotice] = useState("");
   const [draft, setDraft] = useState<SavedDraft | null>(null);
   const [bodyPdfFile, setBodyPdfFile] = useState<File | null>(null);
   const [coverPngFile, setCoverPngFile] = useState<File | null>(null);
@@ -567,6 +568,7 @@ export default function OrderPage() {
     actionInProgressRef.current = true;
     setSaving(true);
     setError("");
+    setRecoveryNotice("");
 
     try {
       let files: OrderFiles | null = uploadMode === "automatic"
@@ -586,41 +588,75 @@ export default function OrderPage() {
         } catch {
           // The in-memory key still protects retries until this page is closed.
         }
-        const response = await fetch(privateStagingTestMode ? "/api/private-staging-order-flow" : "/api/orders", {
+        const requestUrl = privateStagingTestMode ? "/api/private-staging-order-flow" : "/api/orders";
+        const requestBody = (key: string) => privateStagingTestMode ? {
+          idempotencyKey: key,
+          book: {
+            title: book.title,
+            editor: book.editor,
+            coverStyle: book.coverStyle,
+            coverColor: book.coverColor,
+            ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
+            productionLayoutVersion: book.productionLayoutVersion,
+            works: book.works.map(({ id, title, author, cardUrl, textUrl, xhtmlUrl }) => ({ id, title, author, cardUrl, textUrl, xhtmlUrl })),
+          },
+          declaredBodyPdfPageCount: declaredPageCount,
+        } : {
+          idempotencyKey: key,
+          customer,
+          book: {
+            title: book.title,
+            editor: book.editor,
+            coverStyle: book.coverStyle,
+            coverColor: book.coverColor,
+            ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
+            works: book.works,
+          },
+          declaredBodyPdfPageCount: declaredPageCount,
+        };
+        const postDraft = (key: string) => fetch(requestUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(privateStagingTestMode ? {
-            idempotencyKey: idempotencyKeyRef.current,
-            book: {
-              title: book.title,
-              editor: book.editor,
-              coverStyle: book.coverStyle,
-              coverColor: book.coverColor,
-              ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
-              productionLayoutVersion: book.productionLayoutVersion,
-              works: book.works.map(({ id, title, author, cardUrl, textUrl, xhtmlUrl }) => ({ id, title, author, cardUrl, textUrl, xhtmlUrl })),
-            },
-            declaredBodyPdfPageCount: declaredPageCount,
-          } : {
-            idempotencyKey: idempotencyKeyRef.current,
-            customer,
-            book: {
-              title: book.title,
-              editor: book.editor,
-              coverStyle: book.coverStyle,
-              coverColor: book.coverColor,
-              ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
-              works: book.works,
-            },
-            declaredBodyPdfPageCount: declaredPageCount,
-          }),
+          body: JSON.stringify(requestBody(key)),
         });
-        const result = await response.json() as {
+        let response = await postDraft(idempotencyKeyRef.current);
+        let result = await response.json() as {
           error?: string;
           duplicate?: boolean;
           order?: SavedDraft & { status?: string };
           fields?: OrderFieldErrors;
+          canStartWithNewKey?: boolean;
+          conflictState?: "unpaid_without_checkout" | "expired_unpaid_checkout" | "open_checkout" | "paid" | "unknown";
+          comparison?: {
+            sameTitle?: boolean;
+            sameEditor?: boolean;
+            samePageCount?: boolean;
+            sameCover?: boolean;
+            sameOrderedWorks?: boolean;
+            sameServerSnapshot?: boolean;
+          };
         };
+        if (privateStagingTestMode && !response.ok && result.canStartWithNewKey === true) {
+          const comparisonLabels: string[] = [];
+          if (result.comparison?.sameTitle === false) comparisonLabels.push("書名");
+          if (result.comparison?.sameEditor === false) comparisonLabels.push("編者名");
+          if (result.comparison?.samePageCount === false) comparisonLabels.push("ページ数");
+          if (result.comparison?.sameCover === false) comparisonLabels.push("表紙設定");
+          if (result.comparison?.sameOrderedWorks === false) comparisonLabels.push("作品または順序");
+          if (result.comparison?.sameServerSnapshot === false) comparisonLabels.push("サーバー保存スナップショット");
+
+          const nextKey = crypto.randomUUID();
+          idempotencyKeyRef.current = nextKey;
+          try { sessionStorage.setItem(ORDER_IDEMPOTENCY_SESSION_KEY, nextKey); } catch {
+            // Keep the new key in memory so this page can safely retry if browser storage is unavailable.
+          }
+          setRecoveryNotice(
+            `前の注文は未決済のまま保全されています。${result.conflictState === "expired_unpaid_checkout" ? "期限切れのStripeテスト画面を確認しました。" : "Stripe Checkoutはまだ作成されていません。"}` +
+            `${comparisonLabels.length ? ` 照合で異なった項目：${comparisonLabels.join("・")}。` : " 注文スナップショットに差があります。"} 現在の内容で新しい本人限定注文を開始しました。`,
+          );
+          response = await postDraft(nextKey);
+          result = await response.json() as typeof result;
+        }
         if (!response.ok || !result.order) {
           if (result.fields) setFieldErrors(result.fields);
           throw new Error(result.error ?? "注文下書きを作成できませんでした。");
@@ -771,6 +807,7 @@ export default function OrderPage() {
             ? "301〜500ページの販売価格は未設定のため、決済へ進めません。価格が確定するまで注文は保留となります。"
             : "お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。"}</p>
         )}
+        {filesSaved && privateStagingTestMode && recoveryNotice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{recoveryNotice}</p>}
         {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
         {filesSaved && usesDirectUpload && error && <p role="alert" className="mt-3 text-red-700">{error}</p>}
         {filesSaved && usesDirectUpload &&

@@ -17,6 +17,36 @@ export function authorizeAdminSubject(configuredAdminId: string | undefined, sub
   return { allowed: true, userId: subject.toLowerCase() };
 }
 
+export function isValidAdminMutationOrigin(request: Request, configuredOrigin: string | undefined): boolean {
+  if (!configuredOrigin) return false;
+  try {
+    const url = new URL(configuredOrigin);
+    const expected = url.origin;
+    const allowedProtocol = url.protocol === "https:" ||
+      (url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1"));
+    return allowedProtocol && expected === configuredOrigin.replace(/\/$/, "") &&
+      request.headers.get("origin") === expected &&
+      request.headers.get("sec-fetch-site") !== "cross-site";
+  } catch {
+    return false;
+  }
+}
+
+/** Accept an empty POST stream from Fetch adapters, while rejecting any payload bytes. */
+export async function hasUnexpectedRequestBody(request: Request): Promise<boolean> {
+  if (request.body === null) return false;
+  const reader = request.body.getReader();
+  try {
+    const first = await reader.read();
+    return !first.done || Boolean(first.value?.byteLength);
+  } catch {
+    return true;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export type AdminOrderAccessState = {
   status: string;
   assetsVerified: boolean;

@@ -26,14 +26,22 @@ export function AdminLoginForm() {
     try {
       const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
       if (signInError) {
-        setError("ログインできませんでした。入力内容を確認してください。");
+        const code = typeof signInError.code === "string" && /^[a-z0-9_-]{1,64}$/iu.test(signInError.code)
+          ? signInError.code
+          : null;
+        const status = Number.isInteger(signInError.status) ? signInError.status : null;
+        setError(process.env.NODE_ENV === "development"
+          ? `ログインできませんでした${status ? `（HTTP ${status}` : "（Auth API"}${code ? `・${code}` : ""}）`
+          : "ログインできませんでした。入力内容を確認してください。");
         return;
       }
       setPassword("");
       router.replace("/admin");
       router.refresh();
     } catch {
-      setError("ログインサービスに接続できませんでした。");
+      setError(process.env.NODE_ENV === "development"
+        ? "ログインサービスに接続できませんでした（ネットワークまたはstaging接続を確認してください）。"
+        : "ログインサービスに接続できませんでした。");
     } finally {
       setBusy(false);
     }

@@ -88,11 +88,15 @@ export function PrivateStagingOrderFlowClient() {
     setBusyOrderId(order.orderId);
     setActionMessage(null);
     try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
       const response = await fetch(`/api/admin/private-staging-order-flow/${encodeURIComponent(order.orderId)}/worker`, {
         method: "POST",
         cache: "no-store",
         credentials: "same-origin",
+        signal: controller.signal,
       });
+      clearTimeout(timeout);
       const result = await response.json() as { state?: unknown; error?: unknown };
       if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : "Worker処理を依頼できませんでした。");
       setActionMessage(result.state === "already_requested"
@@ -100,7 +104,9 @@ export function PrivateStagingOrderFlowClient() {
         : "指定注文のPDF生成と送信なし通知プレビューを依頼しました。実メールは送信されません。");
       setReloadRevision((value) => value + 1);
     } catch (reason) {
-      setActionMessage(reason instanceof Error ? reason.message : "Worker処理を依頼できませんでした。");
+      setActionMessage(reason instanceof DOMException && reason.name === "AbortError"
+        ? "依頼の応答が時間内にありませんでした。依頼状態を再読み込みして確認してください。二重依頼は行わないでください。"
+        : reason instanceof Error ? reason.message : "Worker処理を依頼できませんでした。");
     } finally {
       setBusyOrderId(null);
     }

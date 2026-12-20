@@ -1,6 +1,6 @@
 import "server-only";
 
-import { authorizeAdminSubject } from "./admin-authorization.ts";
+import { authorizeAdminSubject, isValidAdminMutationOrigin } from "./admin-authorization.ts";
 import { createSupabaseServerClient } from "./supabase/server.ts";
 
 export type AdminAuthFailure = { allowed: false; status: 401 | 403 | 503; reason: string };
@@ -43,16 +43,5 @@ export function adminAuthFailureResponse(auth: AdminAuthFailure): Response {
 }
 
 export function validAdminMutationOrigin(request: Request): boolean {
-  const configuredOrigin = process.env.ORDER_APP_ORIGIN;
-  if (!configuredOrigin) return false;
-  try {
-    const url = new URL(configuredOrigin);
-    const expected = url.origin;
-    const allowedProtocol = url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost");
-    return allowedProtocol && expected === configuredOrigin.replace(/\/$/, "") &&
-      request.headers.get("origin") === expected &&
-      request.headers.get("sec-fetch-site") !== "cross-site";
-  } catch {
-    return false;
-  }
+  return isValidAdminMutationOrigin(request, process.env.ORDER_APP_ORIGIN);
 }

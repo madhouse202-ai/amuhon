@@ -6,6 +6,34 @@ const PRIVATE_TEST_CUTOFF = "2026-12-25";
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 type RuntimeEnvironment = Record<string, string | undefined>;
 
+export type PrivateStagingOrderConflictState =
+  | "unpaid_without_checkout"
+  | "expired_unpaid_checkout"
+  | "open_checkout"
+  | "paid"
+  | "unknown";
+
+export function isSafePrivateStagingOrderKeyRotation(state: PrivateStagingOrderConflictState): boolean {
+  return state === "unpaid_without_checkout" || state === "expired_unpaid_checkout";
+}
+
+export function classifyPrivateStagingOrderConflict(input: {
+  status: string;
+  hasPaidAt: boolean;
+  hasCheckoutSession: boolean;
+  checkoutState?: "open_unpaid" | "expired_unpaid" | "paid" | "unknown";
+}): PrivateStagingOrderConflictState {
+  if (input.hasPaidAt || input.status === "paid" || input.status === "assets_ready" || input.checkoutState === "paid") return "paid";
+  if (input.hasCheckoutSession) {
+    if (input.checkoutState === "expired_unpaid") return "expired_unpaid_checkout";
+    if (input.checkoutState === "open_unpaid") return "open_checkout";
+    return "unknown";
+  }
+  return ["draft", "files_ready", "cancelled", "failed"].includes(input.status)
+    ? "unpaid_without_checkout"
+    : "unknown";
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
