@@ -57,7 +57,7 @@ test("complete rights-present flags classify C while conflicts remain B", () => 
 });
 
 test("effective-A availability keeps current license eligibility in the central order and worker gate", async () => {
-  const migration = await read("supabase/migrations/20261220121405_effective_a_license_guard.sql");
+  const migration = await read("supabase/migrations/20261220123656_effective_a_license_guard.sql");
   assert.match(migration, /state ->> 'canUse'[\s\S]*?state ->> 'automaticApprovalEligible'/);
   assert.match(migration, /coalesce\(\(state ->> 'automaticApprovalEligible'\)::boolean, false\) is not true/);
   assert.match(migration, /_amuhon_aozora_rights_state_v1\(target_work ->> 'id'\)/);
