@@ -56,6 +56,16 @@ test("complete rights-present flags classify C while conflicts remain B", () => 
   assert.equal(classifyAozoraCommercialRights({ ...protectedPerson, missingPersonCopyrightFlagRows: 1 }).classification, "B");
 });
 
+test("effective-A availability keeps current license eligibility in the central order and worker gate", async () => {
+  const migration = await read("supabase/migrations/20261220121405_effective_a_license_guard.sql");
+  assert.match(migration, /state ->> 'canUse'[\s\S]*?state ->> 'automaticApprovalEligible'/);
+  assert.match(migration, /coalesce\(\(state ->> 'automaticApprovalEligible'\)::boolean, false\) is not true/);
+  assert.match(migration, /_amuhon_aozora_rights_state_v1\(target_work ->> 'id'\)/);
+  assert.match(migration, /catalogRights,workFactsSha256/);
+  assert.match(migration, /target\.rights_facts_sha256/);
+  assert.match(migration, /exception when others then\s+return false/);
+});
+
 test("missing or conflicting rights-holder information is B, while translation/coauthorship is not", () => {
   assert.equal(classifyAozoraCommercialRights(fixture({ workCopyrightFlags: ["なし", "不明"] })).classification, "B");
   assert.equal(classifyAozoraCommercialRights(fixture({ missingPersonCopyrightFlagRows: 1 })).classification, "B");
@@ -255,7 +265,7 @@ test("text API and renderer bind fetched content to official catalog rights and 
   assert.match(route, /catalogRights/);
   assert.match(worker, /record\.sourceSha256 !== selected\.sourceSha256/);
   assert.match(worker, /parseAozoraCommercialRightsSnapshot\(record\?\.catalogRights\)/);
-  assert.match(worker, /currentRights\.classification !== "A"/);
+  assert.match(worker, /currentRights\.classification !== selected\.catalogRights\.classification/);
   assert.match(worker, /sameAozoraRightsFacts\(selected\.catalogRights, currentRights\)/);
   assert.match(worker, /"x-amuhon-pdf-worker-secret": internalSecret/);
   assert.match(worker, /AMUHON_PDF_WORKER_SECRET: process\.env\.AMUHON_PDF_WORKER_SECRET/);

@@ -9,7 +9,6 @@ import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled } from "../../../lib/order-production-gate.ts";
-import { isCurrentAozoraRightsPolicyReady } from "../../../lib/aozora-rights-policy.ts";
 import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
 import { parseEditorNotes } from "../../../lib/editor-notes.ts";
 
@@ -153,9 +152,6 @@ export async function POST(request: Request) {
       fields: errors,
     }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
-  if (!isCurrentAozoraRightsPolicyReady()) {
-    return errorResponse("現在、販売用に確認済みの作品は利用できません。入力内容は保存されていません。", 409);
-  }
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceCredential = getSupabaseServiceCredential();
@@ -203,21 +199,14 @@ export async function POST(request: Request) {
         sha256: resolved.catalogSha256,
       }),
     }));
-    if (rightsWorks.some((work) => work.catalogRights?.classification !== "A")) {
-      return errorResponse("選択した作品は現在の公式情報で利用可と確認できません。注文内容は保存されていません。", 409);
-    }
-    const cohortFacts = await callOrderRpc(rightsConfig, "record_amuhon_aozora_author_cohort_work_facts_v1", {
-      p_works: rightsWorks,
-    });
-    if (!cohortFacts.ok || cohortFacts.data?.ready !== true || !Array.isArray(cohortFacts.data.recorded)) {
-      return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
-    }
+    // The RPC evaluates current effective A, including a matching manual decision.
+    // Keep the automatic classification in the snapshot for later integrity checks.
     const rights = await callOrderRpc(rightsConfig, "check_amuhon_works_commercial_rights_v1", {
       p_works: rightsWorks,
     });
     const approval = parseCommercialRightsApproval(rights.data);
     if (!rights.ok || approval === null) return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
-    if (!approval.approved) return errorResponse("選択した作品は販売用の利用確認が完了していません。注文内容は保存されていません。", 409);
+    if (!approval.approved) return errorResponse("現在利用できない作品が含まれています。注文内容は保存されていません。", 409);
     if (approval.notices.length !== rightsWorks.length) return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
     const approvedWorks = rightsWorks.map((work) => {
       const notice = approval.notices.find((item) => item.workId === work.id);

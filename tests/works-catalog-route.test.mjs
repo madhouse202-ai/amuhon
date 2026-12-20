@@ -46,38 +46,22 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
   archive.file("catalog.csv", csv);
   const catalogZip = await archive.generateAsync({ type: "uint8array" });
   const originalFetch = globalThis.fetch;
-  const originalPolicy = structuredClone(CURRENT_AOZORA_RIGHTS_POLICY);
+  assert.equal(CURRENT_AOZORA_RIGHTS_POLICY.status, "draft");
   const envKeys = ["SUPABASE_URL", "SUPABASE_SECRET_KEY"];
   const originalEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
   let catalogFetchCount = 0;
   let rpcFetchCount = 0;
-  let cohortRpcReady = true;
+  let ledgerReady = true;
   let approvedScope = [];
 
-  Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, {
-    status: "active",
-    legalReviewStatus: "confirmed",
-    approvedBy: "合成テスト運営者",
-    approvedAt: "2026-11-20T10:00:00+09:00",
-    legalReviewedBy: "合成テスト確認者",
-    legalReviewedAt: "2026-11-20T09:00:00+09:00",
-    legalReviewEvidence: "合成テスト専用の記録。実際の法務承認ではない。",
-  });
   process.env.SUPABASE_URL = "https://project.test";
   process.env.SUPABASE_SECRET_KEY = "sb_secret_mock_only";
 
-  globalThis.fetch = async (input, init) => {
+  globalThis.fetch = async (input) => {
     const url = String(input);
-    if (url === "https://project.test/rest/v1/rpc/get_amuhon_aozora_sellable_work_facts_v1") {
+    if (url === "https://project.test/rest/v1/rpc/get_amuhon_public_aozora_rights_work_ids_v1") {
       rpcFetchCount += 1;
-      return Response.json({ ready: true, works: approvedScope });
-    }
-    if (url === "https://project.test/rest/v1/rpc/get_amuhon_aozora_author_cohort_sellable_work_facts_v1") {
-      rpcFetchCount += 1;
-      if (!cohortRpcReady) return Response.json({ ready: false, works: [] });
-      const args = JSON.parse(String(init?.body ?? "{}"));
-      const work = args.p_works?.find((item) => item.id === "9999");
-      return Response.json({ ready: true, works: work ? [{ workId: work.id, factsSha256: work.catalogRights.workFactsSha256 }] : [] });
+      return ledgerReady ? Response.json(approvedScope) : Response.json({}, { status: 503 });
     }
     assert.equal(url, "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip");
     catalogFetchCount += 1;
@@ -86,7 +70,7 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
 
   try {
     const snapshot = await resolveAozoraRightsCatalog(globalThis.fetch, true);
-    approvedScope = snapshot.works.filter((work) => work.id !== "9999")
+    approvedScope = snapshot.works.filter((work) => classifyAozoraCommercialRights(work).classification === "A")
       .map((work) => ({ workId: work.id, factsSha256: calculateAozoraRightsWorkFactsSha256(work) }));
     assert.ok(snapshot.works.some((work) => classifyAozoraCommercialRights(work).classification === "A"));
     const discoveryResponse = await GET(new Request("http://localhost/api/works?browse=discover"));
@@ -99,8 +83,8 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     assert.equal(new Set(discovery.works.map((work) => work.id)).size, discovery.works.length);
     assert.ok(discovery.works.every((work) => rows.some(([id]) => id === work.id)));
     assert.ok(discovery.works.filter((work) => work.id !== "0008").every((work) => work.textStyle === "新字新仮名"));
-    const unapprovedContributorWork = await GET(new Request("http://localhost/api/works?q=%E3%81%8A%E3%81%97%E3%81%A9%E3%82%8A"));
-    assert.deepEqual((await unapprovedContributorWork.json()).works, [], "a work outside the approved single-author scope stays hidden");
+    const translatedWork = await GET(new Request("http://localhost/api/works?q=%E3%81%8A%E3%81%97%E3%81%A9%E3%82%8A"));
+    assert.deepEqual((await translatedWork.json()).works.map((work) => work.id), ["0007"], "translations with effective A are included");
 
     const pageResponse = await GET(new Request("http://localhost/api/works?browse=author&personId=000879&offset=0"));
     const authorPage = await pageResponse.json();
@@ -131,7 +115,7 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     assert.ok(authorList.availableLetters.includes("あ"));
     assert.ok(authorList.availableLetters.includes("も"));
     assert.equal(authorList.authors.some((entry) => entry.author === "茂木 一郎"), false, "the later author is beyond the first page");
-    const unindexedAuthorPage = await GET(new Request("http://localhost/api/works?browse=authors&offset=56"));
+    const unindexedAuthorPage = await GET(new Request("http://localhost/api/works?browse=authors&offset=57"));
     assert.equal((await unindexedAuthorPage.json()).authors[0]?.author, "架空 作者", "entries without CSV readings remain available in All");
     const authorByKanaResponse = await GET(new Request("http://localhost/api/works?browse=authors&letter=%E3%82%82&offset=0"));
     const authorByKana = await authorByKanaResponse.json();
@@ -172,15 +156,15 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     assert.equal(searchResponse.status, 200);
     assert.deepEqual(search.works.map((work) => work.title), ["羅生門"]);
 
-    const cohortOnlySearch = await GET(new Request("http://localhost/api/works?q=%E6%A1%83%E5%A4%AA%E9%83%8E"));
-    assert.equal(cohortOnlySearch.status, 200);
-    assert.deepEqual((await cohortOnlySearch.json()).works.map((work) => work.id), ["9999"],
-      "a currently eligible cohort work is merged with the legacy explicit scope");
+    const ledgerSearch = await GET(new Request("http://localhost/api/works?q=%E6%A1%83%E5%A4%AA%E9%83%8E"));
+    assert.equal(ledgerSearch.status, 200);
+    assert.deepEqual((await ledgerSearch.json()).works.map((work) => work.id), ["9999"],
+      "search includes the full current A scope");
 
-    cohortRpcReady = false;
-    const cohortLookupFailure = await GET(new Request("http://localhost/api/works?browse=discover"));
-    assert.equal(cohortLookupFailure.status, 500, "a cohort lookup failure does not fall back to stale cached browse data");
-    cohortRpcReady = true;
+    ledgerReady = false;
+    const ledgerLookupFailure = await GET(new Request("http://localhost/api/works?browse=discover"));
+    assert.equal(ledgerLookupFailure.status, 500, "a ledger lookup failure does not fall back to stale cached browse data");
+    ledgerReady = true;
 
     const invalidAuthorResponse = await GET(new Request("http://localhost/api/works?browse=author&author=x&offset=-1"));
     assert.equal(invalidAuthorResponse.status, 400);
@@ -188,7 +172,6 @@ test("catalog shelves use existing work metadata and preserve exact author pagin
     assert.ok(rpcFetchCount > 1, "every public request consults the mocked approved rights scope");
   } finally {
     globalThis.fetch = originalFetch;
-    Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, originalPolicy);
     for (const key of envKeys) {
       if (originalEnv[key] === undefined) delete process.env[key];
       else process.env[key] = originalEnv[key];

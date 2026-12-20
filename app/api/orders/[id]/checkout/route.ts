@@ -12,7 +12,6 @@ import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../.
 import { checkoutRecordExceptionCode, checkoutRecordFailureCode } from "../../../../../lib/order-checkout-diagnostics.ts";
 import { isTrustedStripeCheckoutUrl, parseTrustedStripeCheckoutHosts, validateCheckoutSessionResponse } from "../../../../../lib/stripe-checkout-session-validation.ts";
 import { isLegacyBuyerAssetFlowEnabled } from "../../../../../lib/order-production-gate.ts";
-import { isCurrentAozoraRightsPolicyReady } from "../../../../../lib/aozora-rights-policy.ts";
 import { parseCommercialRightsDecision } from "../../../../../lib/commercial-rights.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../../../lib/aozora-edition.ts";
 import { createAozoraCommercialRightsSnapshot, sameAozoraRightsFacts } from "../../../../../lib/aozora-commercial-rights.ts";
@@ -52,7 +51,7 @@ function storedWorkMatchesCurrentCatalog(stored: Record<string, unknown>, curren
 }) {
   const storedRights = stored.catalogRights;
   if (!isRecord(storedRights) || storedRights.schema !== "amuhon-aozora-commercial-rights/v1" ||
-      storedRights.classification !== "A" || stored.sourceSha256 !== current.sourceSha256) return false;
+      storedRights.classification !== current.catalogRights.classification || stored.sourceSha256 !== current.sourceSha256) return false;
   return stored.id === current.id && stored.title === current.title && stored.author === current.author &&
     stored.cardUrl === current.cardUrl && stored.textUrl === current.textUrl && stored.xhtmlUrl === current.xhtmlUrl &&
     stableJson(stored.contributors) === stableJson(current.contributors) &&
@@ -108,10 +107,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     const hasOfficialSnapshots = snapshotWorks.some((work) => "catalogRights" in work);
     if (hasOfficialSnapshots) {
-      if (!isCurrentAozoraRightsPolicyReady()) {
-        return fail("現在、販売用に確認済みの作品が含まれていないため、決済を開始できません。", 409);
-      }
-      if (!snapshotWorks.every((work) => isRecord(work.catalogRights) && work.catalogRights.classification === "A" && typeof work.id === "string")) {
+      if (!snapshotWorks.every((work) => isRecord(work.catalogRights) && typeof work.id === "string")) {
         return fail("作品の利用条件を確認できません。決済は開始していません。", 409);
       }
       const ids = snapshotWorks.map((work) => work.id as string);

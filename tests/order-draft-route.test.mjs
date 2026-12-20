@@ -13,12 +13,6 @@ const originalEnv = {
   ORDER_RATE_LIMIT_SECRET: process.env.ORDER_RATE_LIMIT_SECRET,
   ORDER_APP_ORIGIN: process.env.ORDER_APP_ORIGIN,
 };
-const originalPolicy = structuredClone(CURRENT_AOZORA_RIGHTS_POLICY);
-Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, {
-  status: "active", legalReviewStatus: "confirmed", approvedBy: "合成テスト運営者",
-  approvedAt: "2026-11-20T12:00:00+09:00", legalReviewedBy: "合成テスト確認者",
-  legalReviewedAt: "2026-11-20T11:00:00+09:00", legalReviewEvidence: "合成テスト用の記録",
-});
 process.env.SUPABASE_URL = "https://staging-project-ref.supabase.co";
 process.env.SUPABASE_SECRET_KEY = "sb_secret_test-only-server-key";
 process.env.ORDER_RATE_LIMIT_SECRET = "test-only-rate-limit-secret-with-32-characters";
@@ -79,7 +73,6 @@ const catalogZip = await (async () => {
 async function invoke(mockDraftRpc, {
   payload = input,
   rightsApproval = { approved: true, notices: [{ workId: "000015", sourceSha256, conditions: AOZORA_ATTRIBUTION_NOTICE }] },
-  cohortFactsResponse = { ready: true, recorded: [] },
 } = {}) {
   const originalFetch = globalThis.fetch;
   const calls = [];
@@ -94,9 +87,6 @@ async function invoke(mockDraftRpc, {
     }
     if (target === "https://www.aozora.gr.jp/cards/000148/files/799_14972.html") {
       return new Response(xhtmlBytes, { status: 200, headers: { "content-type": "application/xhtml+xml; charset=utf-8" } });
-    }
-    if (target.endsWith("/rpc/record_amuhon_aozora_author_cohort_work_facts_v1")) {
-      return Response.json(cohortFactsResponse);
     }
     if (target.endsWith("/rpc/check_amuhon_works_commercial_rights_v1")) {
       return Response.json(rightsApproval);
@@ -115,7 +105,7 @@ async function invoke(mockDraftRpc, {
   }
 }
 
-test("order draft RPC stores only upload-token hash and returns the capability in an HttpOnly cookie", async () => {
+test("under the draft policy the order RPC stores only upload-token hash and returns the capability in an HttpOnly cookie", async () => {
   const { response, calls } = await invoke(async () => {
     return Response.json({
       id: "d9d71ea0-115c-4b26-8c1d-86bead2aecc4",
@@ -125,6 +115,7 @@ test("order draft RPC stores only upload-token hash and returns the capability i
       uploadTokenAccepted: true,
     }, { status: 201 });
   });
+  assert.equal(CURRENT_AOZORA_RIGHTS_POLICY.status, "draft");
   const draftCall = calls.find((call) => call.url.endsWith("/rpc/create_amuhon_order_draft_with_upload_token"));
   const rightsCall = calls.find((call) => call.url.endsWith("/rpc/check_amuhon_works_commercial_rights_v1"));
   const rpcArgs = JSON.parse(String(draftCall.init.body));
@@ -304,44 +295,9 @@ test("ledger notice cannot replace the server-computed edition hash", async () =
   assert.equal(draftCalls, 0);
 });
 
-test("cohort facts RPC failure stops order creation before rights approval or draft persistence", async () => {
-  let draftCalls = 0;
-  const { response, calls } = await invoke(async () => {
-    draftCalls += 1;
-    return Response.json({});
-  }, { cohortFactsResponse: { ready: false, recorded: [] } });
-  assert.equal(response.status, 503);
-  assert.equal(draftCalls, 0);
-  assert.equal(calls.some((call) => call.url.endsWith("/rpc/check_amuhon_works_commercial_rights_v1")), false);
-  assert.equal(calls.some((call) => call.url.endsWith("/rpc/create_amuhon_order_draft_with_upload_token")), false);
-});
-
-test("draft or unconfirmed common policy blocks an otherwise valid order before any external lookup", async () => {
-  Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, originalPolicy);
-  const originalFetch = globalThis.fetch;
-  let calls = 0;
-  globalThis.fetch = async () => { calls += 1; throw new Error("no external access expected"); };
-  try {
-    const response = await POST(new Request("https://app.test/api/orders", {
-      method: "POST", headers: { Origin: "https://app.test", "Content-Type": "application/json" }, body: JSON.stringify(input),
-    }));
-    assert.equal(response.status, 409);
-    assert.equal(calls, 0);
-    assert.doesNotMatch(await response.text(), /法律|policy|権利台帳/);
-  } finally {
-    globalThis.fetch = originalFetch;
-    Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, {
-      status: "active", legalReviewStatus: "confirmed", approvedBy: "合成テスト運営者",
-      approvedAt: "2026-11-20T12:00:00+09:00", legalReviewedBy: "合成テスト確認者",
-      legalReviewedAt: "2026-11-20T11:00:00+09:00", legalReviewEvidence: "合成テスト用の記録",
-    });
-  }
-});
-
 test("test-only environment is restored", () => {
   for (const [name, value] of Object.entries(originalEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
-  Object.assign(CURRENT_AOZORA_RIGHTS_POLICY, originalPolicy);
 });

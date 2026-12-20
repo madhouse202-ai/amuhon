@@ -313,13 +313,13 @@ async function loadAozoraWorks(renderOrigin, book) {
         throw new Error("aozora_unavailable");
       }
       const currentRights = parseAozoraCommercialRightsSnapshot(record?.catalogRights);
-      if (!selected.catalogRights || selected.catalogRights.classification !== "A" ||
+      if (!selected.catalogRights ||
           selected.catalogRights.policy?.policyId !== CURRENT_RIGHTS_POLICY.policyId ||
           selected.catalogRights.policy?.policyVersion !== CURRENT_RIGHTS_POLICY.policyVersion ||
           selected.catalogRights.policy?.policySha256 !== CURRENT_RIGHTS_POLICY.policySha256 ||
           !/^[a-f0-9]{64}$/.test(selected.catalogRights.workFactsSha256 ?? "") ||
           !record || typeof record !== "object" || Array.isArray(record) ||
-          !currentRights || currentRights.classification !== "A" ||
+          !currentRights || currentRights.classification !== selected.catalogRights.classification ||
           currentRights.policy?.policyId !== CURRENT_RIGHTS_POLICY.policyId ||
           currentRights.policy?.policyVersion !== CURRENT_RIGHTS_POLICY.policyVersion ||
           currentRights.policy?.policySha256 !== CURRENT_RIGHTS_POLICY.policySha256 ||

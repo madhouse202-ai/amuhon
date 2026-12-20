@@ -29,7 +29,7 @@ function work(id = "799", overrides = {}) {
   };
 }
 
-test("the checked-in policy remains draft/unconfirmed and cannot authorize browsing or sales", () => {
+test("the checked-in policy remains draft/unconfirmed for formal review", () => {
   assert.equal(CURRENT_AOZORA_RIGHTS_POLICY.status, "draft");
   assert.equal(CURRENT_AOZORA_RIGHTS_POLICY.legalReviewStatus, "unconfirmed");
   assert.equal(isCurrentAozoraRightsPolicyReady(), false);
@@ -83,7 +83,7 @@ test("sellable scope parser rejects malformed, duplicate, and unbounded entries"
   ]), null);
 });
 
-test("catalog display requires official A plus an exact scoped work-facts digest", () => {
+test("catalog display requires an exact digest from the effective-A scope even for manual decisions", () => {
   const eligible = work();
   const protectedWork = work("800", { workCopyrightFlags: ["あり"] });
   const scope = [
@@ -91,7 +91,8 @@ test("catalog display requires official A plus an exact scoped work-facts digest
     { workId: protectedWork.id, factsSha256: calculateAozoraRightsWorkFactsSha256(protectedWork) },
     { workId: "801", factsSha256: "c".repeat(64) },
   ];
-  assert.deepEqual(filterAozoraWorksByApprovedScope([eligible, protectedWork, work("801")], scope), [eligible]);
+  assert.deepEqual(filterAozoraWorksByApprovedScope([eligible, protectedWork, work("801")], scope), [eligible, protectedWork]);
+  assert.deepEqual(filterAozoraWorksByApprovedScope([protectedWork], scope.slice(0, 1)), []);
   const changed = work("799", { sourceMetadata: { ...eligible.sourceMetadata, baseText: "差し替わった底本" } });
   assert.notEqual(calculateAozoraRightsWorkFactsSha256(changed), scope[0].factsSha256);
   assert.deepEqual(filterAozoraWorksByApprovedScope([changed], scope), []);
@@ -217,7 +218,7 @@ test("rights-ledger Excel export pins every page to one catalog import and rejec
   assert.match(route, /automaticClass === "C"/);
 });
 
-test("work catalog API reads only current rights-ledger publication facts", async () => {
+test("work catalog API reads only current effective-A ledger facts", async () => {
   const route = await readFile(new URL("app/api/works/route.ts", ROOT), "utf8");
   assert.match(route, /get_amuhon_public_aozora_rights_work_ids_v1/);
   assert.match(route, /filterAozoraWorksByApprovedScope\(catalog\.works, scope\)/);
@@ -226,7 +227,7 @@ test("work catalog API reads only current rights-ledger publication facts", asyn
   assert.doesNotMatch(route, /workCopyrightFlags:\s*work\./);
 });
 
-test("an unapproved policy fails the public browse, search, and index endpoints closed", async () => {
+test("missing server configuration fails the public browse, search, and index endpoints closed", async () => {
   const originalFetch = globalThis.fetch;
   let fetchCalls = 0;
   globalThis.fetch = async () => { fetchCalls += 1; throw new Error("catalog or Supabase access is not expected"); };
