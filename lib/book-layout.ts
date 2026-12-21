@@ -776,6 +776,7 @@ export function calculateFinishedBookLayout(
   layoutVersion: BodyLayoutVersion = CURRENT_BODY_LAYOUT_VERSION,
   rawEditorNotes?: EditorNotesV1,
   measureLatinWord?: LatinWordMeasurer,
+  measuredSourcePages?: number,
 ): FinishedBookLayout | null {
   if (
     works.length === 0 ||
@@ -796,7 +797,9 @@ export function calculateFinishedBookLayout(
     ? splitEditorNoteIntoPages(editorNotes.closing.text, closingHeading, measureLatinWord)
     : [];
   const bodyPageCount = workPageCounts.reduce((sum, count) => sum + count, 0);
-  const sourcePageCount = Math.ceil(works.length / SOURCE_WORKS_PER_PAGE);
+  const minimumSources = Math.ceil(works.length / SOURCE_WORKS_PER_PAGE);
+  const sourcePageCount = measuredSourcePages ?? minimumSources;
+  if (!Number.isSafeInteger(sourcePageCount) || sourcePageCount < minimumSources) return null;
   const hasEditorSections = introductionPages.length > 0 || closingPages.length > 0;
   const calculatedTocLayout = hasEditorSections
     ? calculateFinishedTocLayout(

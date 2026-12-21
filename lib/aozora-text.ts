@@ -165,6 +165,8 @@ function decodeAccentDescription(value: string): string | null {
 /** Resolve only representations stated by the source notation or verified dictionary entries. */
 export function decodeAozoraGaijiDescription(value: string): string | null {
   const normalized = value.normalize("NFKC").trim().replace(/^※/u, "").replace(/^[（(]|[）)]$/gu, "").trim();
+  // 青空文庫・漢字外字注記辞書 https://www.aozora.gr.jp/gaiji_chuki/sa.html U+6F75
+  if (/^「さんずい\+散」(?:、\d+-\d+)?$/u.test(normalized)) return "潵";
   return decodeCodePoint(normalized) ?? decodeAozoraJisX0213FaceCell(normalized) ?? decodeAccentDescription(normalized);
 }
 
@@ -224,7 +226,7 @@ function extractTrailingFootnotes(text: string): { body: string; entries: Aozora
 export function tokenizeAozoraText(text: string): AozoraTextToken[] {
   const normalizedText = normalizeAozoraAccentDecomposition(text.replace(/\r\n?/gu, "\n"));
   const tokens: AozoraTextToken[] = [];
-  const annotationPattern = /※?［＃([^］\r\n]*)］/gu;
+  const annotationPattern = /(?:※(?:《[^》\r\n]+》)?)?［＃([^］\r\n]*)］/gu;
   let cursor = 0;
   let match: RegExpExecArray | null;
 
@@ -240,7 +242,8 @@ export function tokenizeAozoraText(text: string): AozoraTextToken[] {
       tokens.push({ type: "align-center" });
     } else if (match[0].startsWith("※")) {
       const decoded = decodeAozoraGaijiDescription(rawNote);
-      appendText(tokens, decoded ?? `${UNRESOLVED_AOZORA_GAIJI_MARKER}（※［＃${rawNote}］）`);
+      const ruby = match[0].match(/^※(《[^》]+》)/u)?.[1] ?? "";
+      appendText(tokens, decoded ? decoded + ruby : `${UNRESOLVED_AOZORA_GAIJI_MARKER}（※［＃${rawNote}］）`);
     } else if (note === "改段") {
       tokens.push({ type: "column-break" });
     } else if (note === "本文終わり") {

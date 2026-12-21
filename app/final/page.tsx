@@ -1,5 +1,7 @@
 "use client";
 
+import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import Image from "next/image";
 import {
   useEffect,
@@ -744,6 +746,56 @@ function BodyPage({
   );
 }
 
+type SourceEntry = BookData["works"][number] & { ordinal: number; fragment?: string };
+
+// Measure the same component with the preview font. Split only entries that
+// overflow even on an otherwise empty page, never inside a grapheme.
+function paginateSources(book: BookData, typography: FinalBodyTypography) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const pages: SourceEntry[][] = [];
+  let current: SourceEntry[] = [];
+  function fits(entries: SourceEntry[]) {
+    flushSync(() => root.render(<SourcePage works={entries} pageIndex={0} pageCount={1} pageNumber={1} bodyTypography={typography} />));
+    const section = host.querySelector("section")!;
+    const bottom = section.getBoundingClientRect().bottom - parseFloat(getComputedStyle(section).paddingBottom);
+    return section.querySelector("ol")!.getBoundingClientRect().bottom <= bottom;
+  }
+  try {
+    for (const [index, item] of book.works.entries()) {
+      const work = { ...item, ordinal: index + 1 };
+      if (current.length && (current.length === SOURCE_WORKS_PER_PAGE || !fits([...current, work]))) {
+        pages.push(current);
+        current = [];
+      }
+      if (current.length || fits([work])) {
+        current.push(work);
+        continue;
+      }
+      const text = Array.from(host.querySelectorAll("li p"), p => p.textContent).join("\n");
+      const chars = Array.from(new Intl.Segmenter("ja").segment(text), part => part.segment);
+      for (let offset = 0; offset < chars.length;) {
+        let low = offset, high = chars.length;
+        while (low < high) {
+          const mid = Math.ceil((low + high) / 2);
+          if (fits([{ ...work, fragment: chars.slice(offset, mid).join("") }])) low = mid;
+          else high = mid - 1;
+        }
+        if (low === offset) throw new Error("source_page_overflow");
+        pages.push([{ ...work, fragment: chars.slice(offset, low).join("") }]);
+        offset = low;
+      }
+    }
+    if (current.length) pages.push(current);
+    return pages;
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
 function SourcePage({
   works,
   pageNumber,
@@ -751,7 +803,7 @@ function SourcePage({
   pageCount,
   bodyTypography,
 }: {
-  works: BookData["works"];
+  works: SourceEntry[];
   pageNumber: number;
   pageIndex: number;
   pageCount: number;
@@ -764,6 +816,7 @@ function SourcePage({
       <p className="mb-2 text-[5.5pt] leading-[1.25] text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
       <ol className="space-y-2 text-[6.5pt] leading-[1.35]">
         {works.map((work, index) => {
+          if (work.fragment !== undefined) return <li key={work.id} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{work.fragment}</li>;
           const metadata = work.sourceMetadata;
           const contributors = work.contributors?.filter((person) => !["著者", "作者", "原著者"].includes(person.role)) ?? [];
           const cardPath = (() => {
@@ -773,8 +826,8 @@ function SourcePage({
             } catch { return ""; }
           })();
           return (
-            <li key={`${work.id}-${index}`} className="break-words">
-              <p><span className="mr-1">{(pageIndex * 4) + index + 1}.</span><strong>{work.title}</strong> — {formatAozoraAuthorDisplayName(work.author) || "著者情報なし"}</p>
+            <li key={`${work.id}-${index}`} style={{ overflowWrap: "anywhere" }}>
+              <p><span className="mr-1">{work.ordinal}.</span><strong>{work.title}</strong> — {formatAozoraAuthorDisplayName(work.author) || "著者情報なし"}</p>
               {contributors.length > 0 && <p>{contributors.map((person) => `${person.role}：${person.name}`).join("／")}</p>}
               {metadata && [metadata.firstPublication, metadata.baseText, metadata.basePublisher, metadata.inputter, metadata.proofreader].some(Boolean) && (
                 <p>{[
@@ -872,6 +925,7 @@ export default function FinalPage() {
 
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [bodyTypography, setBodyTypography] = useState<FinalBodyTypography>("serif");
+  const [sourcePages, setSourcePages] = useState<SourceEntry[][]>([]);
   const [latinWordAdvances, setLatinWordAdvances] = useState<Record<string, LatinWordMeasurement> | null>(null);
   const [latinSpacingValidation, setLatinSpacingValidation] = useState<ReturnType<typeof inspectRenderedLatinWordSpacing> | null>(null);
   const [localProofPdfState, setLocalProofPdfState] = useState<"idle" | "rendering" | "saved" | "failed">("idle");
@@ -1060,7 +1114,10 @@ export default function FinalPage() {
       try {
         const words = collectLatinWords(works, data);
         const advances = await measureLatinWordsInRenderedFont(words, bodyTypography);
-        if (active) setLatinWordAdvances(advances);
+        if (active) {
+          setSourcePages(paginateSources(data, bodyTypography));
+          setLatinWordAdvances(advances);
+        }
     } catch (error) {
       if (active) {
         const diagnosticCode = error instanceof Error ? error.message : "latin_measure_unknown";
@@ -1094,20 +1151,24 @@ export default function FinalPage() {
   const compositionIssues = works.flatMap((work) => {
     if (work.error || !work.text.trim()) return [];
     const pages = splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord);
-    const unresolvedNotes = [...work.text.matchAll(/※?［＃([^］\r\n]*)］/gu)]
+    const unresolvedNotes = [...work.text.matchAll(/(?:※(?:《[^》\r\n]+》)?)?［＃([^］\r\n]*)］/gu)]
       .map((match) => ({ full: match[0], note: match[1] ?? "" }))
       .filter(({ full, note }) => full.startsWith("※") && decodeAozoraGaijiDescription(note) === null);
     const found: Array<{ workTitle: string; page: number; column: number; reason: string }> = [];
+    const joined = pages.flatMap(page => page.columns.flat()).map(unit => unit.text).join("");
+    let position = 0;
     pages.forEach((page, pageIndex) => page.columns.forEach((column, columnIndex) => {
       for (const unit of column) {
-        if (unit.text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER)) {
+        const start = position;
+        position += unit.text.length;
+        if (unit.text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER) || joined.startsWith(UNRESOLVED_AOZORA_GAIJI_MARKER, start)) {
           const annotation = unresolvedNotes.shift()?.full;
           found.push({
             workTitle: work.title,
             page: pageIndex + 1,
             column: columnIndex + 1,
             reason: annotation
-              ? `未解決の外字注記 ${annotation}`
+              ? `未解決の外字注記 ${annotation}。図書カードで原字を確認し、別版の選択または外字対応を依頼してください`
               : unit.text.length > UNRESOLVED_AOZORA_GAIJI_MARKER.length
                 ? `未解決の外字 ${unit.text.slice(UNRESOLVED_AOZORA_GAIJI_MARKER.length)}`
                 : `本文中に ${UNRESOLVED_AOZORA_GAIJI_MARKER} が残っています`,
@@ -1217,7 +1278,7 @@ export default function FinalPage() {
 
   const layoutVersion = data.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION;
   let workPageCounts = works.map((work) => splitAozoraTextIntoPages(work.text, 1, BODY_RUBY_ENABLED, measureLatinWord).length);
-  let finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord);
+  let finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord, sourcePages.length);
   let workPageData: Array<{ work: WorkText; pages: ReturnType<typeof splitAozoraTextIntoPages> }> = [];
   let layoutConverged = false;
 
@@ -1240,7 +1301,7 @@ export default function FinalPage() {
       break;
     }
     workPageCounts = nextCounts;
-    finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord);
+    finishedLayout = calculateFinishedBookLayout(works, workPageCounts, layoutVersion, data.editorNotes, measureLatinWord, sourcePages.length);
   }
 
   if (!finishedLayout || !layoutConverged) {
@@ -1388,9 +1449,6 @@ export default function FinalPage() {
    * 長い短編集では読める文字サイズのまま複数ページへ分ける。
    */
 
-  const sourcePages = Array.from({ length: finishedLayout.sourcePageCount }, (_, index) =>
-    data.works.slice(index * SOURCE_WORKS_PER_PAGE, (index + 1) * SOURCE_WORKS_PER_PAGE),
-  );
   sourcePages.forEach((sourceWorks, index) => {
     bodyPages.push(
       <SourcePage

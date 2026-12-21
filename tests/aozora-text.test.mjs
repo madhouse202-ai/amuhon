@@ -399,3 +399,13 @@ test("Aozora HTML gaiji alt is preserved before generic tag stripping and API es
   assert.match(route, /const protectedText = text\.replace/u);
   assert.match(route, /AOZORA_NOTE_/u);
 });
+
+test("official water radical + 散 resolves only an exact dictionary description", () => {
+  assert.equal(decodeAozoraGaijiDescription("「さんずい＋散」、261-9"), "潵");
+  assert.equal(decodeAozoraGaijiDescription("「さんずい＋散の異体」、261-9"), null);
+});
+
+test("a ruby between gaiji marker and note preserves the reading and blocks unknown forms", () => {
+  assert.deepEqual(tokenizeAozoraText("｜※《しぶき》［＃「さんずい＋散」、261-9］"), [{type:"text", text:"｜潵《しぶき》"}]);
+  assert.ok(tokenizeAozoraText("｜※《うね》［＃「亠／（田＋久）」、200-7］")[0].text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER));
+});

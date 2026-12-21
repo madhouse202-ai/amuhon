@@ -232,3 +232,13 @@ test("legacy snapshots retain 8-page output while new books use 2-page output", 
   assert.equal(atMaximum?.totalPageCount, 500);
   assert.equal(overMaximum, null);
 });
+
+test("measured sources move the colophon and change binding page count without changing work pages", () => {
+  const works = [{ id: "1", title: "試験" }];
+  const base = calculateFinishedBookLayout(works, [43]);
+  const extended = calculateFinishedBookLayout(works, [43], undefined, undefined, undefined, 9);
+  assert.equal(extended.totalPageCount, base.totalPageCount + 8);
+  assert.equal(extended.colophonPageNumber, base.colophonPageNumber + 8);
+  assert.equal(extended.firstSourcePageNumber, base.firstSourcePageNumber);
+  assert.equal(calculateFinishedBookLayout(works, [43], undefined, undefined, undefined, 0), null);
+});

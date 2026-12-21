@@ -748,12 +748,16 @@ export async function renderLocalFinalBodyPdf(
       }
       const latinSpacing = await layoutRoot.evaluate((element) => ({
         validated: element.getAttribute("data-latin-spacing-validated"),
-        pairCount: Number(element.getAttribute("data-latin-spacing-pair-count")),
-        maxGapErrorPx: Number(element.getAttribute("data-latin-spacing-max-gap-error-px")),
-        maxRunWidthErrorPx: Number(element.getAttribute("data-latin-spacing-max-run-width-error-px")),
+        pairCount: Number(element.getAttribute("data-latin-spacing-pair-count") ?? NaN),
+        // A line break is not an inter-word gap. Japanese-only books have zero pairs.
+        renderedPairs: element.querySelectorAll(
+          ".body-content > div > .print-character-cell--latin-word + .print-character-cell--latin-word-space + .print-character-cell--latin-word",
+        ).length,
+        maxGapErrorPx: Number(element.getAttribute("data-latin-spacing-max-gap-error-px") ?? NaN),
+        maxRunWidthErrorPx: Number(element.getAttribute("data-latin-spacing-max-run-width-error-px") ?? NaN),
       }));
       if (latinSpacing.validated !== "true" || !Number.isSafeInteger(latinSpacing.pairCount) ||
-          latinSpacing.pairCount < 1 || !Number.isFinite(latinSpacing.maxGapErrorPx) ||
+          latinSpacing.pairCount !== latinSpacing.renderedPairs || !Number.isFinite(latinSpacing.maxGapErrorPx) ||
           latinSpacing.maxGapErrorPx > 0.25 || !Number.isFinite(latinSpacing.maxRunWidthErrorPx) ||
           latinSpacing.maxRunWidthErrorPx > 0.25) {
         reportDiagnosticCode(options.onDiagnosticCode, LOCAL_FINAL_PDF_DIAGNOSTIC_CODES.layoutLatinWordSpacingFailure);
