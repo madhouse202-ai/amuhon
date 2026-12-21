@@ -11,7 +11,7 @@ import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOr
 import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { checkoutRecordExceptionCode, checkoutRecordFailureCode } from "../../../../../lib/order-checkout-diagnostics.ts";
 import { isTrustedStripeCheckoutUrl, parseTrustedStripeCheckoutHosts, validateCheckoutSessionResponse } from "../../../../../lib/stripe-checkout-session-validation.ts";
-import { isLegacyBuyerAssetFlowEnabled } from "../../../../../lib/order-production-gate.ts";
+import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../../../lib/order-production-gate.ts";
 import { parseCommercialRightsDecision } from "../../../../../lib/commercial-rights.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../../../lib/aozora-edition.ts";
 import { createAozoraCommercialRightsSnapshot, sameAozoraRightsFacts } from "../../../../../lib/aozora-commercial-rights.ts";
@@ -76,7 +76,7 @@ async function readTrustedCheckoutHosts(supabase: NonNullable<ReturnType<typeof 
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   if (process.env.AMUHON_PRIVATE_DEMO === "1") return fail("非公開の本棚確認中です。決済はまだ利用できません。", 503);
-  if (!isLegacyBuyerAssetFlowEnabled()) return fail("印刷データのサーバー生成を準備中のため、現在は注文を開始できません。", 503);
+  if (!isLegacyBuyerAssetFlowEnabled() && !preprintEnabled()) return fail("印刷データのサーバー生成を準備中のため、現在は注文を開始できません。", 503);
   if (!validOrderPostOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
   const { id: orderId } = await context.params;
   if (!isValidOrderId(orderId)) return fail("注文情報を確認できません。", 404);
@@ -88,6 +88,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   const tokenHash = hashOrderUploadToken(token);
   try {
+    if (preprintEnabled()) {
+      if (stripe.livemode || stripe.mode !== "test") return fail("決済環境が一致しません。", 503);
+      const proof = await callOrderRpc(supabase, "amuhon_preprint_status", { p_order_id: orderId, p_upload_token_hash: tokenHash });
+      if (!proof.ok || proof.data?.state !== "ready") return fail("印刷データを確認できません。", 409);
+    }
     const rights = await callOrderRpc(supabase, "check_amuhon_order_commercial_rights_v1", {
       p_order_id: orderId,
       p_upload_token_hash: tokenHash,

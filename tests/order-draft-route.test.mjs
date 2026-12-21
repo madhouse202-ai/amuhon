@@ -295,9 +295,26 @@ test("ledger notice cannot replace the server-computed edition hash", async () =
   assert.equal(draftCalls, 0);
 });
 
-test("test-only environment is restored", () => {
+test.after( () => {
   for (const [name, value] of Object.entries(originalEnv)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
   }
+});
+
+test("production-mode preprint accepts a server edition only with matching test switches", async (t) => {
+  const env = { NODE_ENV: "production", AMUHON_PREPRINT: "1", NEXT_PUBLIC_AMUHON_PREPRINT: "1", STRIPE_MODE: "test" };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+    process.env[key] = value;
+  }
+  const { response, calls } = await invoke(async () => Response.json({
+    id: input.idempotencyKey, status: "draft", createdAt: "2026-12-21T00:00:00Z", created: true, uploadTokenAccepted: true,
+  }));
+  assert.equal(response.status, 201);
+  const save = calls.find(c => c.url.endsWith("/rpc/prepare_amuhon_preprint"));
+  assert.equal(JSON.parse(save.init.body).p_book_snapshot.works[0].sourceSha256, sourceSha256);
+  process.env.STRIPE_MODE = "live";
+  assert.equal((await invoke(async () => assert.fail())).response.status, 503);
 });

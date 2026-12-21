@@ -119,6 +119,10 @@ export function createSupabasePdfRenderQueueAdapter(
   if (!config) throw new PdfRenderQueueAdapterError();
   const validConfig: QueueConfig = config;
   const privateStagingOrderId = options.privateStagingOrderId;
+  const preprint = !privateStagingOrderId && env.AMUHON_PDF_QUEUE === "preprint-v1";
+  const limit = Number(env.AMUHON_PREPRINT_LIMIT ?? 1);
+  if (env.AMUHON_PDF_QUEUE && !preprint && !privateStagingOrderId) throw new PdfRenderQueueAdapterError();
+  if (preprint && (!Number.isInteger(limit) || limit < 1 || limit > 10)) throw new PdfRenderQueueAdapterError();
   if (privateStagingOrderId !== undefined &&
       (!UUID.test(privateStagingOrderId) || env.NODE_ENV !== "production" ||
        env.AMUHON_PRIVATE_STAGING_WORKER_ENABLED !== "true" ||
@@ -154,6 +158,7 @@ export function createSupabasePdfRenderQueueAdapter(
   return {
     async claim(leaseSeconds) {
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 60 || leaseSeconds > 1800) throw new PdfRenderQueueAdapterError();
+      if (preprint) return parseClaim(await rpc("claim_amuhon_preprint", {p_lease_seconds: leaseSeconds, p_limit: limit}));
       return parseClaim(await rpc(
         privateStagingOrderId ? "claim_amuhon_private_staging_order_pdf_render_job_v1" : "claim_amuhon_order_pdf_render_job",
         privateStagingOrderId
@@ -166,7 +171,7 @@ export function createSupabasePdfRenderQueueAdapter(
           (privateStagingOrderId !== undefined && orderId !== privateStagingOrderId)) throw new PdfRenderQueueAdapterError();
       const value = await rpc(privateStagingOrderId
         ? "fail_amuhon_private_staging_order_pdf_render_job_v1"
-        : "fail_amuhon_order_pdf_render_job", {
+        : preprint ? "fail_amuhon_preprint" : "fail_amuhon_order_pdf_render_job", {
         p_order_id: orderId,
         p_lease_id: leaseId,
         p_error_code: errorCode,
@@ -179,7 +184,7 @@ export function createSupabasePdfRenderQueueAdapter(
           (privateStagingOrderId !== undefined && input.orderId !== privateStagingOrderId)) throw new PdfRenderQueueAdapterError();
       const value = await rpc(privateStagingOrderId
         ? "complete_amuhon_private_staging_order_pdf_render_job_v1"
-        : "complete_amuhon_order_pdf_render_job", {
+        : preprint ? "complete_amuhon_preprint" : "complete_amuhon_order_pdf_render_job", {
         p_order_id: input.orderId,
         p_lease_id: input.leaseId,
         p_body_object_key: input.bodyObjectKey,

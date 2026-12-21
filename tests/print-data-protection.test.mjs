@@ -22,8 +22,8 @@ test("buyer screens do not expose print downloads and production checkout remain
   assert.doesNotMatch(orderPage.slice(orderPage.indexOf("if (!AUTO_FILE_GENERATION_ENABLED)"), orderPage.indexOf("function updateCustomer")), /type="file"/);
   assert.equal(isLegacyBuyerAssetFlowEnabled({ NODE_ENV: "production" }), false);
   assert.equal(isLegacyBuyerAssetFlowEnabled({ NODE_ENV: "development" }), true);
-  assert.match(orderRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\)\)[\s\S]{0,80}return errorResponse/);
-  assert.match(checkoutRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\)\) return fail/);
+  assert.match(orderRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\) && !preprintEnabled\(\)\)[\s\S]{0,80}return errorResponse/);
+  assert.match(checkoutRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\) && !preprintEnabled\(\)\) return fail/);
 });
 
 test("local Chromium PDF APIs require the development localhost origin", async () => {

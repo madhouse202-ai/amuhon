@@ -1,3 +1,4 @@
+import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderReadOrigin } from "../../../../../lib/order-checkout-server.ts";
@@ -17,6 +18,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const config = getSupabaseServerConfig();
   if (!config) return fail("注文状況サービスが未設定です。", 503);
   try {
+    if (preprintEnabled()) {
+      const proof = await callOrderRpc(config, "amuhon_preprint_status", {p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token)});
+      if (!proof.ok) return fail("生成状態を確認できません。", 503);
+      if (proof.data?.state && proof.data.state !== "ready") {
+        return Response.json({ preparation: proof.data.state, filesVerified: false, canCheckout: false }, { headers: { "Cache-Control": "no-store" } });
+      }
+    }
     const result = await callOrderRpc(config, "get_amuhon_order_checkout_status", {
       p_order_id: id,
       p_upload_token_hash: hashOrderUploadToken(token),
