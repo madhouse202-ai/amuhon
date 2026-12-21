@@ -220,3 +220,23 @@ test("test-only environment is restored", () => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
   for (const [key, value] of Object.entries(originalEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
 });
+
+test("signed sandbox adjustment events request review without altering payment", async t => {
+  for (const key of ["AMUHON_PREPRINT","NEXT_PUBLIC_AMUHON_PREPRINT"]) {
+    const old = process.env[key];
+    process.env[key] = "1";
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  for (const type of ["charge.refunded","refund.failed","charge.dispute.created"]) {
+    const event = { ...paidEvent({amount_refunded: 400, amount: 500}), type };
+    let calls = 0;
+    const response = await invoke(event, {mockFetch: async (url, init) => {
+      assert.ok(String(url).endsWith("/rpc/record_amuhon_payment_review"));
+      assert.equal(JSON.parse(init.body).p_yen, type === "charge.refunded" ? 400 : 500);
+      calls++;
+      return Response.json({held:true});
+    }});
+    assert.equal(response.status, 200);
+    assert.equal(calls,1);
+  }
+});

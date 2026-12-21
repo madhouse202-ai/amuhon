@@ -30,7 +30,14 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       p_upload_token_hash: hashOrderUploadToken(token),
     });
     if (!result.ok || !result.data || result.data.orderId !== id) return fail("注文状況を取得できませんでした。", 502);
+    const receipt = preprintEnabled() ? await callOrderRpc(config, "amuhon_order_receipt", {
+      p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token),
+    }) : null;
+    if (receipt && (!receipt.ok || !receipt.data)) return fail("注文情報の再確認が必要です。", 503);
     return Response.json({
+      orderNumber: receipt?.data?.orderNumber,
+      title: receipt?.data?.title,
+      review: receipt?.data?.review,
       status: result.data.status,
       pageCount: result.data.pageCount,
       pricingVersion: result.data.pricingVersion,

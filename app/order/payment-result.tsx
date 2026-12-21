@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 type CheckoutState = {
+  orderNumber?: string; title?: string; review?: boolean; amountYen?: number;
   status?: string;
   pageCount?: number | null;
   filesVerified?: boolean;
@@ -118,7 +119,10 @@ export default function PaymentResult({ mode, orderId: rawOrderId, sessionId: ra
       {!orderId && <p className="mt-5">注文を確認できません。注文画面からもう一度お確かめください。</p>}
       {orderId && !paid && <p className="mt-5 rounded-lg bg-amber-50 p-4">お支払いを確認しています。確認が完了すると、この画面が自動で切り替わります。</p>}
       {paid && <section role="status" aria-live="polite" className="mt-5 rounded-lg border border-emerald-300 bg-emerald-50 p-5">
-        <h2 className="text-xl font-bold">注文完了</h2>
+        <h2 className="text-xl font-bold">{state?.review ? "入金確認済み・手配保留" : "注文完了"}</h2>
+        {state?.orderNumber && <p>注文番号 {state.orderNumber}　『{state.title}』　入金額 {state.amountYen}円</p>}
+        {process.env.NEXT_PUBLIC_ORDER_LEAD_TIME && <p>発送目安 {process.env.NEXT_PUBLIC_ORDER_LEAD_TIME}</p>}
+        {process.env.NEXT_PUBLIC_ORDER_SUPPORT && <p>お問い合わせ {process.env.NEXT_PUBLIC_ORDER_SUPPORT}</p>}
         <p className="mt-2">決済と注文記録を確認しました。この画面を再読み込みしても、同じ注文を照合するだけで新しい注文や決済は作成されません。</p>
         <p className="mt-2">次の手順：運営側が注文管理で本文PDF・表紙の生成状況と手配状況を確認します。購入者側で決済をやり直す必要はありません。</p>
       </section>}

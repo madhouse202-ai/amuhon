@@ -40,6 +40,7 @@ const emptyCustomer: OrderCustomer = {
 
 type SavedDraft = { id: string; status: string; createdAt: string };
 type CheckoutSummary = {
+  orderNumber?: string; title?: string;
   status?: string;
   pageCount?: number | null;
   filesVerified: boolean;
@@ -109,6 +110,7 @@ export default function OrderPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [resume, setResume] = useState<string | null>(null);
   const [draft, setDraft] = useState<SavedDraft | null>(null);
   const [bodyPdfFile, setBodyPdfFile] = useState<File | null>(null);
   const [coverPngFile, setCoverPngFile] = useState<File | null>(null);
@@ -235,6 +237,20 @@ export default function OrderPage() {
     }
     // Browser storage is read after mount; delivery information is never persisted there.
     setBook(currentBook);
+    if (SERVER_PREPRINT) {
+      try {
+        const last = localStorage.getItem("amuhon-preprint-id");
+        if (last && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(last)) {
+          void fetch("/api/orders/" + last + "/status", {cache:"no-store"}).then(async res => {
+            if (!res.ok) return;
+            const result = await res.json();
+            if (result.status === "paid") setResume("/order/success?order_id=" + last);
+            else if (result.canCheckout) setResume("/order/cancel?order_id=" + last);
+            else if (["queued","rendering"].includes(result.preparation)) setDraft({id:last, status:"draft", createdAt:""});
+          }).catch(() => setError("前回の注文を確認できませんでした。再注文前に状態をご確認ください。"));
+        }
+      } catch { setError("前回の注文の保存先を読み取れません。"); }
+    }
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
     setPrivateStagingTestMode(process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && loopback);
     try {
@@ -685,6 +701,10 @@ export default function OrderPage() {
           throw new Error(result.error ?? "注文下書きを作成できませんでした。");
         }
         targetDraft = result.order;
+        if (SERVER_PREPRINT) {
+          try { localStorage.setItem("amuhon-preprint-id", targetDraft.id); }
+          catch { setError("再開用の注文番号を端末に保存できませんでした。"); }
+        }
         setDraft(targetDraft);
         if (privateStagingTestMode && result.duplicate && result.order.status && result.order.status !== "draft") {
           if (result.order.status === "paid" || result.order.status === "assets_ready") {
@@ -735,7 +755,7 @@ export default function OrderPage() {
   const priceUnavailable = checkoutSummary?.filesVerified === true &&
     !Number.isSafeInteger(checkoutSummary.quotedAmountYen);
   const priceLabel = priceUnavailable
-    ? "未設定（このページ数は現在注文できません）"
+    ? "取得できませんでした（再確認してください）"
     : confirmedPrice
     ? privateStagingTestMode ? `${confirmedPrice}（Stripe test・配送なし）` : `${confirmedPrice}（税込・送料込み）`
     : filesSaved
@@ -748,8 +768,10 @@ export default function OrderPage() {
   if (draft) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
+        {resume && <a className="block rounded border p-4 underline" href={resume}>前回の注文・お支払い状況を確認する</a>}
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         {privateStagingTestMode && <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定テスト・staging／Stripe test modeです。正式な法務承認は記録せず、住所・連絡先・通知・発送・一般注文には接続しません。</p>}
+        {checkoutSummary?.orderNumber && <p>{checkoutSummary.orderNumber} 『{checkoutSummary.title}』</p>}
         <h1 className="text-3xl font-bold">{filesSaved ? "本のデータを受け取りました" : "本のデータを準備します"}</h1>
         <p className="mt-3 rounded-lg bg-amber-50 p-4" aria-live="polite">
           本の内容：{!filesSaved ? "未確認" : usesDirectUpload
@@ -830,7 +852,7 @@ export default function OrderPage() {
         )}
         {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary && !checkoutSummary.canCheckout && (
           <p className="mt-4 text-sm text-amber-800">{priceUnavailable
-            ? "301〜500ページの販売価格は未設定のため、決済へ進めません。価格が確定するまで注文は保留となります。"
+            ? "価格を確認できませんでした。再確認しても解決しない場合はお問い合わせください。"
             : "お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。"}</p>
         )}
         {filesSaved && privateStagingTestMode && recoveryNotice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{recoveryNotice}</p>}
@@ -879,6 +901,7 @@ export default function OrderPage() {
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
       <Link href="/final" className="inline-flex min-h-11 items-center py-2 text-sm font-medium underline underline-offset-4">完成した本の確認に戻る</Link>
       <div className="mt-5">
+        {resume && <a className="block rounded border p-4 underline" href={resume}>前回の注文・お支払い状況を確認する</a>}
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         <h1 className="text-3xl font-bold">{privateStagingTestMode ? "本人限定テスト注文" : "注文内容と配送先"}</h1>
         <p className="mt-2 text-sm text-stone-600">{privateStagingTestMode

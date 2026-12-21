@@ -1,3 +1,4 @@
+import { preprintEnabled } from "../../../../lib/order-production-gate.ts";
 import { verifyStripeWebhookSignature } from "../../../../lib/stripe-webhook-signature.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../../lib/order-checkout-server.ts";
 import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../lib/stripe-mode.ts";
@@ -78,6 +79,22 @@ export async function POST(request: Request) {
     return fail(400);
   }
   if (typeof event.id !== "string" || !/^evt_[A-Za-z0-9]+$/.test(event.id) || event.livemode !== stripe.livemode) return fail(400);
+  if (preprintEnabled() && !stripe.livemode && typeof event.type === "string" &&
+      ["charge.refunded", "refund.failed", "charge.dispute.created"].includes(event.type)) {
+    const obj = (event.data as { object?: Record<string, unknown> })?.object;
+    const yen = event.type === "charge.refunded" ? obj?.amount_refunded : obj?.amount;
+    if (!obj || obj.livemode !== false || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||
+        !/^pi_[A-Za-z0-9]+$/.test(obj.payment_intent) || typeof yen !== "number" || !Number.isSafeInteger(yen) || yen <= 0) return fail(400);
+    const db = getSupabaseServerConfig();
+    if (!db) return fail(503);
+    try {
+      const result = await callOrderRpc(db, "record_amuhon_payment_review", {
+        p_event: event.id, p_kind: event.type, p_intent: obj.payment_intent, p_yen: yen, p_live: false,
+      });
+      if (!result.ok || result.data?.held !== true) return fail(503);
+      return Response.json({received:true});
+    } catch { return fail(503); }
+  }
   if (event.type !== "checkout.session.completed") {
     return Response.json({ received: true, ignored: true }, { headers: { "Cache-Control": "no-store" } });
   }
