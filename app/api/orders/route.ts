@@ -6,6 +6,7 @@ import { serializeOrderUploadCookie } from "../../../lib/order-upload-cookie.ts"
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
+import { MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled } from "../../../lib/order-production-gate.ts";
@@ -64,7 +65,7 @@ function boundedString(value: unknown, maxLength: number): string | null {
   return clean.length > 0 && clean.length <= maxLength ? clean : null;
 }
 
-type ParsedBookSelection = Omit<OrderBookSnapshot, "works"> & { workIds: string[] };
+type ParsedBookSelection = Omit<OrderBookSnapshot, "works"> & { workIds: string[]; editions: (string | undefined)[] };
 
 function parseBookSelection(input: unknown): ParsedBookSelection | null {
   if (!input || typeof input !== "object") return null;
@@ -80,6 +81,7 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
   if (!editorNotes.ok) return null;
 
   const workIds: string[] = [];
+  const editions: (string | undefined)[] = [];
   const seenIds = new Set<string>();
   for (const item of raw.works) {
     if (!item || typeof item !== "object") return null;
@@ -90,12 +92,14 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
     if (!id || !/^\d{1,12}$/.test(id) || seenIds.has(id) || work.sourceSha256 !== undefined ||
         work.rightsNotice !== undefined || work.catalogRights !== undefined) return null;
     seenIds.add(id);
+    if (work.expectedXhtml !== undefined && typeof work.expectedXhtml !== "string") return null;
+    editions.push(work.expectedXhtml as string | undefined);
     workIds.push(id);
   }
 
   return {
     title, editor, coverStyle: raw.coverStyle, coverColor: raw.coverColor,
-    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds,
+    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds, editions,
   };
 }
 
@@ -183,6 +187,9 @@ export async function POST(request: Request) {
   let requestPayload: OrderDraftRequest;
   try {
     const resolved = await resolveAozoraWorkEditionsWithCatalog(bookSelection.workIds, fetch, true);
+    const changed = resolved.works.findIndex((w, i) => bookSelection.editions[i] !== undefined && w.xhtmlUrl !== bookSelection.editions[i]);
+    if (changed >= 0) return errorResponse((changed + 1) + "作品目の本文URLが変更されました。下書きを保持しています。選書画面で版を再確認してください。", 409);
+    if (Buffer.byteLength(JSON.stringify(resolved.works)) > MAX_BOOK_BYTES) return errorResponse("書誌の合計容量を超えました。", 413);
     const rightsWorks: OrderBookSnapshot["works"] = resolved.works.map((work) => ({
       id: work.id,
       title: work.title,

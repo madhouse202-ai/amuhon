@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 export { AOZORA_URL_VALIDATION_VERSION } from "./aozora-classification-runtime.ts";
 import JSZip from "jszip";
-import { AOZORA_TEXT_STYLES, type BookWork, type CatalogSourceMetadata } from "./book.ts";
+import { metadataLimit, AOZORA_TEXT_STYLES, type BookWork, type CatalogSourceMetadata } from "./book.ts";
 
 const CATALOG_URL = "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip";
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024;
@@ -374,7 +374,7 @@ async function fetchEditionWithBytes(work: AozoraRightsCatalogWork, fetcher: typ
   if (work.catalogIssues.length > 0 || !cardUrl || !textUrl || !xhtmlUrl || work.contributors.length === 0 || work.contributors.length > 20 ||
       work.title.length > 500 || work.author.length > 300 ||
       work.contributors.some((person) => !person.name || person.name.length > 300 || !person.role || person.role.length > 80) ||
-      Object.values(work.sourceMetadata).some((value) => value.length > 2000)) throw new Error("catalog_work_invalid");
+      Object.entries(work.sourceMetadata).some(([key, value]) => value.length > metadataLimit(key))) throw new Error("catalog_work_invalid");
   const response = await fetcher(xhtmlUrl, {
     redirect: "error",
     cache: "no-store",

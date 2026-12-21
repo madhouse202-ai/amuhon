@@ -765,7 +765,8 @@ export default function CreatePage() {
       return;
     }
 
-    if (!editorNotesValid || !flushDraft()) return;
+    if (!editorNotesValid) return;
+    if (!flushDraft({ ...draft, works: selectedWorks })) return;
     router.push("/cover");
   };
 

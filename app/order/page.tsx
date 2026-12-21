@@ -610,7 +610,7 @@ export default function OrderPage() {
             coverStyle: book.coverStyle,
             coverColor: book.coverColor,
             ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
-            works: book.works,
+            works: book.works.map(({ id, xhtmlUrl }) => ({ id, expectedXhtml: xhtmlUrl })),
           },
           declaredBodyPdfPageCount: declaredPageCount,
         };

@@ -1,4 +1,4 @@
-import { AOZORA_TEXT_STYLES, type BookData, type BookWork } from "./book.ts";
+import { MAX_BOOK_BYTES, metadataLimit, AOZORA_TEXT_STYLES, type BookData, type BookWork } from "./book.ts";
 import { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import {
   CURRENT_BODY_LAYOUT_VERSION,
@@ -42,6 +42,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const raw = input as Record<string, unknown>;
   if (!raw.book || typeof raw.book !== "object" || Array.isArray(raw.book)) return null;
+  if (new TextEncoder().encode(JSON.stringify(raw.book)).length > MAX_BOOK_BYTES) return null;
   const source = raw.book as Record<string, unknown>;
   if (!Array.isArray(source.works) || source.works.length < 1 || source.works.length > MAX_WORKS) return null;
 
@@ -86,7 +87,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
       if (!work.sourceMetadata || typeof work.sourceMetadata !== "object" || Array.isArray(work.sourceMetadata)) return null;
       const metadata = work.sourceMetadata as Record<string, unknown>;
       const keys = ["firstPublication", "baseText", "basePublisher", "inputter", "proofreader"];
-      if (Object.keys(metadata).some((key) => !keys.includes(key)) || keys.some((key) => typeof metadata[key] !== "string" || (metadata[key] as string).length > 2000)) return null;
+      if (Object.keys(metadata).some((key) => !keys.includes(key)) || keys.some((key) => typeof metadata[key] !== "string" || (metadata[key] as string).length > metadataLimit(key))) return null;
       sourceMetadata = {
         firstPublication: metadata.firstPublication as string,
         baseText: metadata.baseText as string,

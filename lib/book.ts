@@ -77,6 +77,9 @@ export const defaultBookData: BookData = {
   productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,
 };
 
+export const MAX_BOOK_BYTES = 1024 * 1024;
+export const metadataLimit = (key: string) => key === "firstPublication" ? 16384 : 2000;
+
 const STORAGE_KEY = "amuhon-book";
 
 export type BookDraftReadResult =
@@ -95,7 +98,7 @@ function isBookWork(value: unknown): value is BookWork {
   if (work.sourceMetadata !== undefined) {
     const metadata = work.sourceMetadata as Record<string, unknown>;
     if (!metadata || typeof metadata !== "object" || Array.isArray(metadata) ||
-        ["firstPublication", "baseText", "basePublisher", "inputter", "proofreader"].some((key) => typeof metadata[key] !== "string" || (metadata[key] as string).length > 2000)) return false;
+        ["firstPublication", "baseText", "basePublisher", "inputter", "proofreader"].some((key) => typeof metadata[key] !== "string" || (metadata[key] as string).length > metadataLimit(key))) return false;
   }
   if (work.textStyle !== undefined && !AOZORA_TEXT_STYLES.includes(work.textStyle as AozoraTextStyle)) return false;
   return (work.sourceSha256 === undefined || (typeof work.sourceSha256 === "string" && /^[a-f0-9]{64}$/.test(work.sourceSha256))) &&
@@ -123,6 +126,11 @@ export function readBookDraft(): BookDraftReadResult {
     };
   }
 
+  return parseDraft(saved);
+}
+
+function parseDraft(saved: string): BookDraftReadResult {
+  if (new TextEncoder().encode(saved).length > MAX_BOOK_BYTES) return { status: "corrupt" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(saved);
@@ -140,11 +148,11 @@ export function readBookDraft(): BookDraftReadResult {
   const data = {
     ...defaultBookData,
     ...rawData,
-    ...(parsedEditorNotes.value ? { editorNotes: parsedEditorNotes.value } : { editorNotes: undefined }),
+    ...(parsedEditorNotes.value ? { editorNotes: parsedEditorNotes.value } : {}),
     productionLayoutVersion: productionLayoutVersion ?? undefined,
   };
   if (
-    !Array.isArray(data.works) ||
+    !Array.isArray(rawData.works) || data.works.length > 100 ||
     !data.works.every(isBookWork) ||
     typeof data.title !== "string" ||
     typeof data.editor !== "string" ||
@@ -165,10 +173,9 @@ export function saveBookData(data: BookData) {
     ...data,
     ...(editorNotes.value ? { editorNotes: editorNotes.value } : { editorNotes: undefined }),
   };
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify(canonicalData)
-  );
+  const json = JSON.stringify(canonicalData);
+  if (parseDraft(json).status !== "ready" || readBookDraft().status !== "ready") throw new Error("invalid_draft");
+  localStorage.setItem(STORAGE_KEY, json);
 }
 
 /** Writes a draft without throwing into the editing flow when browser storage is full or blocked. */
@@ -182,25 +189,21 @@ export function trySaveBookDraft(data: BookData): boolean {
 }
 
 export function loadBookData(): BookData {
-  const saved = localStorage.getItem(STORAGE_KEY);
+  const result = readBookDraft();
+  if (result.status !== "ready") throw new Error("book_draft_corrupt");
+  return result.data;
+}
 
-  if (!saved) {
-    return defaultBookData;
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(saved);
-  } catch {
-    return defaultBookData;
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return defaultBookData;
-  const raw = parsed as Record<string, unknown>;
-  const notes = parseEditorNotes(raw.editorNotes);
-  if (!notes.ok) throw new Error("book_draft_corrupt");
-  return {
-    ...defaultBookData,
-    ...raw,
-    ...(notes.value ? { editorNotes: notes.value } : { editorNotes: undefined }),
-  };
+export function recoverValidWorks() {
+  const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+  if (!Array.isArray(raw?.works)) throw new Error("invalid_draft");
+  const rejected: string[] = [];
+  const works = raw.works.filter((w: unknown, i: number) => {
+    if (isBookWork(w)) return true;
+    rejected.push(String(i + 1) + "番目 " + String(raw.works[i]?.title ?? "名称不明").slice(0, 80));
+    return false;
+  });
+  const copy = parseDraft(JSON.stringify({ ...raw, works }));
+  if (copy.status !== "ready") throw new Error("invalid_draft");
+  return { rejected, data: copy.data };
 }

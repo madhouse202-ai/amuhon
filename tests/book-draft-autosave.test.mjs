@@ -169,3 +169,23 @@ test("the screens debounce edits, flush before leaving, and expose save status",
   assert.match(createPage, /<DraftSaveStatus/);
   assert.match(coverPage, /<DraftSaveStatus/);
 });
+
+test("long first publications survive edits and a rejected save preserves the source", () => {
+  const works = [2000,2001,2344,2292,2143,11989].map((length,i) => ({
+    ...work,id:String(i),sourceMetadata:{firstPublication:"初".repeat(length),baseText:"",basePublisher:"",inputter:"",proofreader:""}
+  }));
+  const draft = {works,title:"試験",editor:"編",coverStyle:"botanical",coverColor:"red"};
+  saveBookData(draft);
+  assert.deepEqual(readBookDraft().data.works, works);
+  const edited = {...draft, works:works.slice(1).reverse(),title:"改"};
+  saveBookData(edited);
+  assert.deepEqual(readBookDraft().data.works, edited.works);
+  const original = storage.get("amuhon-book");
+  assert.equal(trySaveBookDraft({...draft, title:"あ".repeat(400000)}), false);
+  works[0].sourceMetadata.firstPublication="初".repeat(16385);
+  assert.equal(trySaveBookDraft(draft),false);
+  assert.equal(storage.get("amuhon-book"),original);
+  storage.set("amuhon-book","{");
+  assert.equal(trySaveBookDraft({...draft,works:[]}),false);
+  assert.equal(storage.get("amuhon-book"),"{");
+});

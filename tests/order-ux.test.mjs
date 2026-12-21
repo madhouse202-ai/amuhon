@@ -50,7 +50,7 @@ test("order review returns to final and shows server-confirmed price without per
   assert.match(orderPage, /if \(!AUTO_FILE_GENERATION_ENABLED\)/);
   assert.match(orderPage, /オンライン注文を準備しています/);
   assert.doesNotMatch(orderPage, /保存したファイルを選ぶ/);
-  assert.match(orderPage, /const currentBook = loadBookData\(\)/);
+  assert.match(orderPage, /currentBook = loadBookData\(\);[\s\S]*?setBook\(currentBook\)/);
 });
 
 test("the review and order steps remain usable on narrow screens", async () => {
