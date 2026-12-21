@@ -1,4 +1,5 @@
 "use client";
+import { canSelectEdition, editionBlockReason } from "../../lib/edition-readiness";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -223,9 +224,9 @@ function getPageEstimate(work: Work): Promise<number> {
 
 function PageEstimateLabel({ estimate, onRetry }: { estimate: PageEstimate; onRetry: () => void }) {
   if (estimate.status === "loading") return <p className="mt-2 text-sm text-stone-500" role="status">ページ数を計算中…</p>;
-  if (estimate.status === "ready") return <p className="mt-2 text-sm text-stone-600">本文：約{estimate.pages}ページ</p>;
+  if (estimate.status === "ready") return <p className="mt-2 text-sm text-stone-600">本文確認済み：約{estimate.pages}ページ</p>;
   if (estimate.status === "error") {
-    return <p className="mt-2 text-sm text-amber-800" role="status">ページ数を取得できませんでした。<button type="button" className="ml-2 underline" onClick={onRetry}>再試行</button></p>;
+    return <p className="mt-2 text-sm text-amber-800" role="status">一時取得失敗：本文とページ数を確認できませんでした。<button type="button" className="ml-2 underline" onClick={onRetry}>再試行</button></p>;
   }
   return <p className="mt-2 text-sm text-stone-400" role="status">ページ数：未計算</p>;
 }
@@ -291,7 +292,7 @@ function EstimateWhenVisible({
 
   return (
     <div ref={targetRef}>
-      <PageEstimateLabel estimate={estimate} onRetry={() => onRetry(work)} />
+      {editionBlockReason(work) ? <p className="text-sm text-amber-800">要対応：{editionBlockReason(work)}</p> : <PageEstimateLabel estimate={estimate} onRetry={() => onRetry(work)} />}
     </div>
   );
 }
@@ -418,7 +419,7 @@ function WorkChoiceCard({
       <button
         type="button"
         onClick={() => onAdd(work)}
-        disabled={selected || disabled}
+        disabled={selected || disabled || !canSelectEdition(work, estimate.status)}
         aria-pressed={selected}
         className={`min-h-11 shrink-0 rounded-xl px-5 py-3 font-medium transition ${selected
           ? "bg-stone-200 text-stone-500"
@@ -637,6 +638,7 @@ export default function CreatePage() {
   };
 
   const requestEstimate = useCallback((work: Work) => {
+    if (editionBlockReason(work)) return;
     setPageEstimates((current) => {
       const previous = current[work.id];
       if (previous?.status === "loading" || previous?.status === "ready") return current;
@@ -698,6 +700,7 @@ export default function CreatePage() {
   };
 
   const addWork = (work: Work) => {
+    if (!canSelectEdition(work, pageEstimates[work.id]?.status)) return;
     const alreadySelected = selectedWorks.some(
       (selected) => selected.id === work.id
     );
@@ -797,6 +800,7 @@ export default function CreatePage() {
 
   function showWorkDetails(work: Work, trigger: HTMLButtonElement) {
     detailTriggerRef.current = trigger;
+    requestEstimate(work);
     setDetailWork(work);
   }
 
@@ -1142,13 +1146,13 @@ export default function CreatePage() {
             )}
             <div className="mt-5 rounded-xl border border-stone-200 p-4">
               <h3 className="font-semibold">作品情報</h3>
-              <PageEstimateLabel estimate={pageEstimates[detailWork.id] ?? { status: "idle" }} onRetry={() => retryEstimate(detailWork)} />
+              {editionBlockReason(detailWork) ? <p>要対応：{editionBlockReason(detailWork)}</p> : <PageEstimateLabel estimate={pageEstimates[detailWork.id] ?? { status: "idle" }} onRetry={() => retryEstimate(detailWork)} />}
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
                 {safeAozoraUrl(detailWork.cardUrl) && <a className="min-h-11 inline-flex items-center underline underline-offset-4" href={safeAozoraUrl(detailWork.cardUrl) ?? undefined} target="_blank" rel="noopener noreferrer">図書カードを見る</a>}
                 {safeAozoraUrl(detailWork.xhtmlUrl) && <a className="min-h-11 inline-flex items-center underline underline-offset-4" href={safeAozoraUrl(detailWork.xhtmlUrl) ?? undefined} target="_blank" rel="noopener noreferrer">青空文庫で本文を読む</a>}
               </div>
             </div>
-            <button type="button" onClick={() => addWork(detailWork)} disabled={isSelected(detailWork.id) || loadState !== "ready"} aria-pressed={isSelected(detailWork.id)} className="mt-5 min-h-12 w-full rounded-xl bg-emerald-900 px-5 py-3 font-semibold text-white disabled:bg-stone-300 disabled:text-stone-600">
+            <button type="button" onClick={() => addWork(detailWork)} disabled={isSelected(detailWork.id) || loadState !== "ready" || !canSelectEdition(detailWork, pageEstimates[detailWork.id]?.status)} aria-pressed={isSelected(detailWork.id)} className="mt-5 min-h-12 w-full rounded-xl bg-emerald-900 px-5 py-3 font-semibold text-white disabled:bg-stone-300 disabled:text-stone-600">
               {isSelected(detailWork.id) ? "この作品は本に入っています" : "この作品を本に追加"}
             </button>
             <button type="button" onClick={closeWorkDetails} className="mt-3 min-h-11 w-full rounded-xl border border-stone-300 px-4 py-2 font-medium">本棚に戻る</button>
