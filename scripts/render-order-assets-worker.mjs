@@ -13,7 +13,7 @@ import { LOCAL_FINAL_PDF_NOTO_INSPECTION_KINDS } from "../lib/local-final-pdf.ts
 import { resolveFinalPdfRendererConfig } from "../lib/final-pdf-renderer-config.ts";
 import { createPdfRenderQueueWorker, PDF_RENDER_LEASE_SECONDS } from "../lib/pdf-render-queue-worker.ts";
 import { createSupabasePdfRenderQueueAdapter } from "../lib/pdf-render-queue-supabase.ts";
-import { sameAozoraRightsFacts } from "../lib/aozora-commercial-rights.ts";
+import { isAozoraSaleCandidate, sameAozoraRightsFacts } from "../lib/aozora-commercial-rights.ts";
 import { parseAozoraCommercialRightsSnapshot } from "../lib/aozora-commercial-rights-schema.ts";
 import { getCurrentAozoraRightsPolicyBinding } from "../lib/aozora-rights-policy.ts";
 
@@ -320,6 +320,7 @@ async function loadAozoraWorks(renderOrigin, book) {
           !/^[a-f0-9]{64}$/.test(selected.catalogRights.workFactsSha256 ?? "") ||
           !record || typeof record !== "object" || Array.isArray(record) ||
           !currentRights || currentRights.classification !== selected.catalogRights.classification ||
+          !isAozoraSaleCandidate(currentRights.classification, currentRights) ||
           currentRights.policy?.policyId !== CURRENT_RIGHTS_POLICY.policyId ||
           currentRights.policy?.policyVersion !== CURRENT_RIGHTS_POLICY.policyVersion ||
           currentRights.policy?.policySha256 !== CURRENT_RIGHTS_POLICY.policySha256 ||

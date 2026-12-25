@@ -128,6 +128,14 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/** Only for fresh server classifications, never a substitute for checking ledger stops. */
+export function isAozoraSaleCandidate(
+  classification: AozoraCommercialRightsClass,
+  work: Pick<AozoraCommercialRightsSnapshot, "sourceMetadataConflicts">,
+): boolean {
+  return classification === "A" && work.sourceMetadataConflicts.length === 0;
+}
+
 /** Compare per-work official facts without treating a global catalog refresh as a rights change. */
 export function sameAozoraRightsFacts(
   left: AozoraCommercialRightsSnapshot,

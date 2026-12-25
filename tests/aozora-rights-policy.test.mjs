@@ -91,7 +91,17 @@ test("catalog display requires an exact digest from the effective-A scope even f
     { workId: protectedWork.id, factsSha256: calculateAozoraRightsWorkFactsSha256(protectedWork) },
     { workId: "801", factsSha256: "c".repeat(64) },
   ];
-  assert.deepEqual(filterAozoraWorksByApprovedScope([eligible, protectedWork, work("801")], scope), [eligible, protectedWork]);
+  assert.deepEqual(filterAozoraWorksByApprovedScope([eligible, protectedWork, work("801")], scope), [eligible]);
+  for (const overrides of [
+    { workCopyrightFlags: [] }, { catalogPersonCopyrightFlags: ["不明"] },
+    { workCopyrightFlags: ["あり", "なし"] }, { sourceMetadataConflicts: ["baseText"] },
+    { contributors: [...eligible.contributors, { ...eligible.contributors[0], role: "翻訳者", copyrightFlags: ["あり"] }] },
+  ]) {
+    const denied = work("802", overrides);
+    assert.deepEqual(filterAozoraWorksByApprovedScope([denied], [
+      { workId: denied.id, factsSha256: calculateAozoraRightsWorkFactsSha256(denied) },
+    ]), []);
+  }
   assert.deepEqual(filterAozoraWorksByApprovedScope([protectedWork], scope.slice(0, 1)), []);
   const changed = work("799", { sourceMetadata: { ...eligible.sourceMetadata, baseText: "差し替わった底本" } });
   assert.notEqual(calculateAozoraRightsWorkFactsSha256(changed), scope[0].factsSha256);

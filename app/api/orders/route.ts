@@ -8,7 +8,7 @@ import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checko
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
 import { MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
-import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot } from "../../../lib/aozora-commercial-rights.ts";
+import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../lib/order-production-gate.ts";
 import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
 import { parseEditorNotes } from "../../../lib/editor-notes.ts";
@@ -206,8 +206,11 @@ export async function POST(request: Request) {
         sha256: resolved.catalogSha256,
       }),
     }));
-    // The RPC evaluates current effective A, including a matching manual decision.
-    // Keep the automatic classification in the snapshot for later integrity checks.
+    if (rightsWorks.some(({ catalogRights }) => !catalogRights ||
+        !isAozoraSaleCandidate(catalogRights.classification, catalogRights))) {
+      return errorResponse("現在利用できない作品が含まれています。注文内容は保存されていません。", 409);
+    }
+    // Also require current ledger facts, effective A and no active stops.
     const rights = await callOrderRpc(rightsConfig, "check_amuhon_works_commercial_rights_v1", {
       p_works: rightsWorks,
     });

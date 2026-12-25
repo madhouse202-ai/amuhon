@@ -14,7 +14,7 @@ import { isTrustedStripeCheckoutUrl, parseTrustedStripeCheckoutHosts, validateCh
 import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../../../lib/order-production-gate.ts";
 import { parseCommercialRightsDecision } from "../../../../../lib/commercial-rights.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../../../lib/aozora-edition.ts";
-import { createAozoraCommercialRightsSnapshot, sameAozoraRightsFacts } from "../../../../../lib/aozora-commercial-rights.ts";
+import { createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate, sameAozoraRightsFacts } from "../../../../../lib/aozora-commercial-rights.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,6 +51,7 @@ function storedWorkMatchesCurrentCatalog(stored: Record<string, unknown>, curren
 }) {
   const storedRights = stored.catalogRights;
   if (!isRecord(storedRights) || storedRights.schema !== "amuhon-aozora-commercial-rights/v1" ||
+      !isAozoraSaleCandidate(current.catalogRights.classification, current.catalogRights) ||
       storedRights.classification !== current.catalogRights.classification || stored.sourceSha256 !== current.sourceSha256) return false;
   return stored.id === current.id && stored.title === current.title && stored.author === current.author &&
     stored.cardUrl === current.cardUrl && stored.textUrl === current.textUrl && stored.xhtmlUrl === current.xhtmlUrl &&

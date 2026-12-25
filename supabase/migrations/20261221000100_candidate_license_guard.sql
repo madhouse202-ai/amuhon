@@ -1,5 +1,14 @@
 begin;
 
+-- This pending migration must never replace the stricter 20261225 candidate RPC.
+do $$
+begin
+  if to_regprocedure('public._amuhon_official_rights_clear_v1(public.amuhon_aozora_rights_catalog_works)') is not null then
+    raise exception 'OFFICIAL_RIGHTS_GATE_ALREADY_INSTALLED';
+  end if;
+end;
+$$;
+
 -- Expose only the current effective-A work IDs and their exact rights-fact
 -- digests to the server-side owner-only staging path. This is a read-only
 -- candidate lookup and never creates commercial approval/publication events.

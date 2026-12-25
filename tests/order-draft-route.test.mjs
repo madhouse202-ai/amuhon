@@ -61,11 +61,14 @@ const catalogZip = await (async () => {
     "https://example.test/000016.html",
     "", "", "", "", "", "なし", "000016", "なし",
   ];
+  const protectedRow = row.map((value) => value.replaceAll("000015", "000017"));
+  protectedRow[17] = "あり";
   archive.file("catalog.csv", [
     ["作品ID", "作品名", "姓", "名", "役割フラグ", "姓読み", "名読み", "作品名読み", "ソート用読み", "図書カードURL", "テキストファイルURL", "XHTMLファイルURL", "初出", "底本名1", "底本出版社名1", "入力者", "校正者", "作品著作権フラグ", "人物ID", "人物著作権フラグ"].join(","),
     row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","),
     differentFolderRow.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","),
     unsafeUrlRow.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","),
+    protectedRow.join(","),
   ].join("\n"));
   return archive.generateAsync({ type: "uint8array" });
 })();
@@ -82,7 +85,8 @@ async function invoke(mockDraftRpc, {
     if (target === "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip") {
       return new Response(catalogZip, { status: 200, headers: { "content-type": "application/zip" } });
     }
-    if (target === "https://www.aozora.gr.jp/cards/000015/files/000015_0.html") {
+    if (target === "https://www.aozora.gr.jp/cards/000015/files/000015_0.html" ||
+        target === "https://www.aozora.gr.jp/cards/000017/files/000017_0.html") {
       return new Response(xhtmlBytes, { status: 200, headers: { "content-type": "application/xhtml+xml; charset=utf-8" } });
     }
     if (target === "https://www.aozora.gr.jp/cards/000148/files/799_14972.html") {
@@ -104,6 +108,15 @@ async function invoke(mockDraftRpc, {
     globalThis.fetch = originalFetch;
   }
 }
+
+test("protected source is denied before even a permissive ledger can approve it", async () => {
+  const payload = structuredClone(input);
+  payload.book.works[0].id = "000017";
+  const { response, calls } = await invoke(() => assert.fail("unexpected write"), { payload });
+  assert.equal(response.status, 409);
+  assert.ok(calls.some(({ url }) => url.endsWith("000017_0.html")));
+  assert.ok(!calls.some(({ url }) => url.includes("/rpc/")));
+});
 
 test("under the draft policy the order RPC stores only upload-token hash and returns the capability in an HttpOnly cookie", async () => {
   const { response, calls } = await invoke(async () => {
