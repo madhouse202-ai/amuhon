@@ -1208,6 +1208,7 @@ export default function FinalPage() {
     sessionStorage.setItem(COVER_PAGE_COUNT_SESSION_KEY, JSON.stringify({
       bodyPdfPageCount: submissionPageCount,
       sourceHashes: works.map(work => work.sourceSha256),
+      coverKey: JSON.stringify([data.coverStyle, data.coverColor]),
       worksKey: bookLayoutKey(data),
     }));
     if (process.env.NODE_ENV === "development") {

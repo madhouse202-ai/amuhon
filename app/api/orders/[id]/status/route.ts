@@ -18,11 +18,14 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const config = getSupabaseServerConfig();
   if (!config) return fail("注文状況サービスが未設定です。", 503);
   try {
+    let edition: Record<string, unknown> = {};
     if (preprintEnabled()) {
       const proof = await callOrderRpc(config, "amuhon_preprint_status", {p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token)});
       if (!proof.ok) return fail("生成状態を確認できません。", 503);
-      if (proof.data?.state && proof.data.state !== "ready") {
-        return Response.json({ preparation: proof.data.state, filesVerified: false, canCheckout: false }, { headers: { "Cache-Control": "no-store" } });
+      if (!proof.data?.state) return fail("注文の版を確認できません。",409);
+      edition = {digest:proof.data.digest, deliveryConfirmed:proof.data.deliveryConfirmed === true};
+      if (proof.data.state !== "ready") {
+        return Response.json({ ...edition, preparation: proof.data.state, filesVerified: false, canCheckout: false }, { headers: { "Cache-Control": "no-store" } });
       }
     }
     const result = await callOrderRpc(config, "get_amuhon_order_checkout_status", {
@@ -35,6 +38,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     }) : null;
     if (receipt && (!receipt.ok || !receipt.data)) return fail("注文情報の再確認が必要です。", 503);
     return Response.json({
+      ...edition,
       orderNumber: receipt?.data?.orderNumber,
       title: receipt?.data?.title,
       review: receipt?.data?.review,
@@ -46,7 +50,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       amountYen: result.data.amountYen,
       currency: result.data.currency,
       priceConsistent: result.data.priceConsistent === true,
-      canCheckout: result.data.canCheckout === true,
+      canCheckout: result.data.canCheckout === true && (!preprintEnabled() || edition.deliveryConfirmed === true),
       checkoutState: result.data.checkoutState,
       livemode: result.data.livemode === true ? true : result.data.livemode === false ? false : null,
     }, { headers: { "Cache-Control": "no-store" } });

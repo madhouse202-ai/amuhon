@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Upload } from "tus-js-client";
 
+import { checkCurrentEdition, currentEdition, preprintAction, preprintStatus, startOrResume } from "@/lib/preprint-browser";
+import { quoteOrderPrice, CURRENT_ORDER_PRICE_VERSION } from "@/lib/order-pricing";
 import { bookLayoutKey, loadBookData, type BookData } from "@/lib/book";
 import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
 import { isSubmissionPageCount } from "@/lib/production";
@@ -130,27 +132,99 @@ export default function OrderPage() {
   const directAttemptIdRef = useRef<string | null>(null);
   const usesDirectUpload = !privateStagingTestMode && DIRECT_UPLOAD_EXPERIMENT && uploadMode === "manual";
 
+  const [edition, setEdition] = useState<{id:string;digest:string} | null>(null);
+  const [preparation, setPreparation] = useState("本の内容を確認しています。配送先を入力しながらお待ちください。");
+  const [retry, setRetry] = useState(0);
+  const [retryMode, setRetryMode] = useState<"resume"|"replace"|null>(null);
+
   useEffect(() => {
-    if (!draft || filesSaved || !SERVER_PREPRINT) return;
+    if (!book || !SERVER_PREPRINT || draft) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    const id = draft.id;
-    async function poll() {
+    let nextWake = 0;
+    const retryAfter = (callback: () => void, delay: number) => {
+      if (active) timer = setTimeout(callback, delay);
+    };
+    async function poll(current:{id:string;digest:string}) {
       try {
-        const response = await fetch("/api/orders/" + encodeURIComponent(id) + "/status", {cache: "no-store", signal: AbortSignal.timeout(12000)});
-        if (!response.ok) throw new Error();
-        const state = await response.json();
+        const state = await preprintStatus(current.id);
         if (!active) return;
-        if (state.filesVerified) { setFilesSaved(true); setError(""); return; }
-        if (["expired","failed"].includes(state.preparation)) { setError("印刷データを準備できません。課金はありません。版・ページ数を確認してください。"); return; }
-        timer = setTimeout(poll, 5000);
+        if (state.digest !== current.digest) {
+          setPreparation("本の版を照合できません。完成画面に戻ってください。"); return;
+        }
+        if (state.status === "paid") {
+          setResume("/order/success?order_id="+current.id);
+          setPreparation("この本のお支払いは完了しています。"); return;
+        }
+        if (state.preparation === "failed" || state.preparation === "expired") {
+          setPreparation("この版の確認を完了できませんでした。決済へは進めません。");
+          setRetryMode("replace"); return;
+        }
+        if (state.filesVerified) {
+          const quote = quoteOrderPrice(state.pageCount, state.pricingVersion);
+          if (!quote || state.pageCount !== declaredPageCount || quote.amountYen !== state.quotedAmountYen ||
+              !state.priceConsistent || state.pricingVersion !== CURRENT_ORDER_PRICE_VERSION) {
+            setPreparation("ページ数または価格が一致しません。完成画面に戻ってください。"); return;
+          }
+          setCheckoutSummary(state);
+          setPreparation("本文と表紙の確認が終わりました。");
+          if (state.deliveryConfirmed) {
+            setFilesSaved(true);
+            setDraft({id:current.id,status:state.status,createdAt:""});
+          }
+          return;
+        }
+        setPreparation("本文と表紙を確認中です。配送先を入力しながらお待ちください。");
+        if (Date.now() >= nextWake) {
+          nextWake = Date.now()+90000;
+          void preprintAction(current.id,"wake").catch(()=>{ /* Stored queue survives wake failure. */ });
+        }
+        retryAfter(()=>void poll(current),5000);
       } catch {
-        if (active) { setError("生成状況を再確認しています。"); timer = setTimeout(poll, 15000); }
+        if (active) setPreparation("接続を再確認しています。入力内容はそのままお待ちください。");
+        retryAfter(()=>void poll(current),15000);
       }
     }
-    void poll();
-    return () => { active = false; clearTimeout(timer); };
-  }, [draft, filesSaved]);
+    void startOrResume(book).then(current => {
+      if (active) { setEdition(current); void poll(current); }
+    }).catch(e => {
+      if (!active) return;
+      setPreparation(e instanceof Error && e.name === "Error" ? e.message : "接続を確認して再試行してください。");
+      setRetryMode("resume");
+    });
+    return () => { active=false; clearTimeout(timer); };
+  }, [book, declaredPageCount, draft, retry]);
+
+  async function retryPreprint() {
+    if (actionInProgressRef.current) return;
+    actionInProgressRef.current=true;
+    try {
+      if (retryMode === "replace" && edition) {
+        const closed = await preprintAction(edition.id,"retire");
+        if (!closed.retired) throw Error();
+      }
+      setRetryMode(null);
+      setPreparation("本の内容を再確認しています。");
+      setRetry(n=>n+1);
+    } catch { setPreparation("注文状況を確認できません。時間をおいてお試しください。"); }
+    finally { actionInProgressRef.current=false; }
+  }
+
+  async function confirmDelivery() {
+    if (!edition || !checkoutSummary?.filesVerified || actionInProgressRef.current) return;
+    actionInProgressRef.current=true;
+    setSaving(true);
+    setError("");
+    try {
+      if ((await currentEdition()).digest !== edition.digest) throw Error();
+      const result = await preprintAction(edition.id,"confirm",{digest:edition.digest,customer});
+      if (!result.confirmed) throw Error();
+      setCheckoutSummary(null);
+      setFilesSaved(true);
+      setDraft({id:edition.id,status:"preparing",createdAt:""});
+    } catch { setError("本の版・注文状況または配送先を確認できません。内容を再確認してください。"); }
+    finally { actionInProgressRef.current=false; setSaving(false); }
+  }
 
   useEffect(() => {
     if (!draft || !filesSaved) return;
@@ -174,6 +248,7 @@ export default function OrderPage() {
     setSaving(true);
     setError("");
     try {
+      if (SERVER_PREPRINT) await checkCurrentEdition(draft.id);
       const checkoutPath = privateStagingTestMode
         ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/checkout`
         : `/api/orders/${encodeURIComponent(draft.id)}/checkout`;
@@ -237,20 +312,6 @@ export default function OrderPage() {
     }
     // Browser storage is read after mount; delivery information is never persisted there.
     setBook(currentBook);
-    if (SERVER_PREPRINT) {
-      try {
-        const last = localStorage.getItem("amuhon-preprint-id");
-        if (last && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(last)) {
-          void fetch("/api/orders/" + last + "/status", {cache:"no-store"}).then(async res => {
-            if (!res.ok) return;
-            const result = await res.json();
-            if (result.status === "paid") setResume("/order/success?order_id=" + last);
-            else if (result.canCheckout) setResume("/order/cancel?order_id=" + last);
-            else if (["queued","rendering"].includes(result.preparation)) setDraft({id:last, status:"draft", createdAt:""});
-          }).catch(() => setError("前回の注文を確認できませんでした。再注文前に状態をご確認ください。"));
-        }
-      } catch { setError("前回の注文の保存先を読み取れません。"); }
-    }
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
     setPrivateStagingTestMode(process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && loopback);
     try {
@@ -266,7 +327,7 @@ export default function OrderPage() {
           setDeclaredPageCount(Number(pageCount));
         }
       }
-      if (DIRECT_UPLOAD_EXPERIMENT) {
+      if (!SERVER_PREPRINT && DIRECT_UPLOAD_EXPERIMENT) {
         const directState = sessionStorage.getItem(DIRECT_UPLOAD_SESSION_KEY);
         if (directState) {
           const parsed = JSON.parse(directState) as {
@@ -293,7 +354,7 @@ export default function OrderPage() {
     }
   }, []);
 
-  if (!AUTO_FILE_GENERATION_ENABLED) {
+  if (!AUTO_FILE_GENERATION_ENABLED && !SERVER_PREPRINT) {
     return (
       <main className="min-h-screen bg-stone-50 px-4 py-12 text-stone-800 sm:px-6">
         <section className="mx-auto max-w-xl rounded-2xl bg-white p-6 shadow-sm sm:p-8" role="status">
@@ -833,7 +894,7 @@ export default function OrderPage() {
             {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
             <button className="mt-5 rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void submitDraft()} disabled={saving || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile))}>
               {saving ? usesDirectUpload ? "本のデータを送信中……" : "本の内容を確認・保存中……"
-                : usesDirectUpload ? "本のデータを送信して確認" : uploadMode === "automatic" ? SERVER_PREPRINT ? "印刷データを準備する" : "本を生成して確認" : "2つのファイルを確認して保存"}
+                : usesDirectUpload ? "本のデータを送信して確認" : uploadMode === "automatic" ? "本を生成して確認" : "2つのファイルを確認して保存"}
             </button>
           </section>
         )}
@@ -930,11 +991,15 @@ export default function OrderPage() {
         <p className="mt-4 font-semibold" aria-live="polite">価格：{priceLabel}</p>
       <p className="mt-2 break-words text-sm text-stone-600">
           {declaredPageCount
-            ? `仕上がりページ数（目安）：${declaredPageCount}ページ。内容確認後に確定します。`
+            ? confirmedPrice ? `仕上がり：${declaredPageCount}ページ` : `仕上がりページ数（目安）：${declaredPageCount}ページ。内容確認後に確定します。`
             : "仕上がりページ数を確認しています。"}
         </p>
       </section>
 
+      {SERVER_PREPRINT && <div className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
+        <p role="status">{preparation}</p>
+        {retryMode && <button className="mt-2 min-h-11 underline" type="button" onClick={() => void retryPreprint()}>もう一度確認する</button>}
+      </div>}
       {step === "form" ? (
         <form className="mt-8 space-y-5" onSubmit={continueToConfirmation} noValidate>
           {privateStagingTestMode ? (
@@ -980,15 +1045,15 @@ export default function OrderPage() {
             <dt>電話番号</dt><dd className="break-words">{customer.phone}</dd>
             <dt>メールアドレス</dt><dd className="break-words">{customer.email}</dd>
           </dl>}
-          <p className="mt-4 rounded-lg bg-amber-50 p-4">{privateStagingTestMode
+          {!SERVER_PREPRINT && <p className="mt-4 rounded-lg bg-amber-50 p-4">{privateStagingTestMode
             ? "本文と表紙の検証後に、配送なしのテスト価格を表示します。内容と金額の確認が終わるまで決済へ進めません。"
-            : "本文と表紙の確認後に、税込・送料込みの価格が表示されます。確認が終わるまでお支払いには進めません。"}</p>
+            : "本文と表紙の確認後に、税込・送料込みの価格が表示されます。確認が終わるまでお支払いには進めません。"}</p>}
           {!SERVER_PREPRINT && AUTO_FILE_GENERATION_ENABLED && uploadMode === "automatic" && (
             <button type="button" onClick={() => setUploadMode("manual")} disabled={saving} className="mt-5 min-h-11 text-sm text-stone-600 underline underline-offset-4 disabled:opacity-50">
               すでに作成した本のデータを使う
             </button>
           )}
-          {uploadMode === "automatic" ? (
+          {SERVER_PREPRINT ? null : uploadMode === "automatic" ? (
             <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-5" aria-label="自動ファイル生成">
               <h3 className="font-bold">本文PDFと見開きカバーを自動生成</h3>
               <p className="mt-2 text-sm text-stone-700">選んだ作品の順番と表紙設定を使ってデータを作成します。内容の確認後、価格が表示されます。</p>
@@ -1019,10 +1084,10 @@ export default function OrderPage() {
           {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
           <div className="mt-5 flex flex-wrap gap-3">
             <button className="rounded-lg border border-stone-400 px-5 py-3" type="button" onClick={() => { setError(""); setStep("form"); }} disabled={saving}>戻って修正する</button>
-            <button className="rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void submitDraft()} disabled={saving || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile)) || (uploadMode === "automatic" && !isSubmissionPageCount(declaredPageCount ?? -1))}>
-              {saving
+            <button className="rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void (SERVER_PREPRINT ? confirmDelivery() : submitDraft())} disabled={saving || (SERVER_PREPRINT && !checkoutSummary?.filesVerified) || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile)) || (uploadMode === "automatic" && !isSubmissionPageCount(declaredPageCount ?? -1))}>
+              {SERVER_PREPRINT ? (saving ? "保存中…" : confirmedPrice ? "配送先を確定してお支払いへ" : "本の確認中…") : saving
                 ? usesDirectUpload ? "本のデータを送信中……" : "本のデータを準備・確認中……"
-                : usesDirectUpload ? "本のデータを送信して確認する" : uploadMode === "automatic" ? SERVER_PREPRINT ? "印刷データを準備する" : "本を生成して確認する" : "本のデータを送信する"}
+                : usesDirectUpload ? "本のデータを送信して確認する" : uploadMode === "automatic" ? "本を生成して確認する" : "本のデータを送信する"}
             </button>
           </div>
         </section>

@@ -92,7 +92,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (preprintEnabled()) {
       if (stripe.livemode || stripe.mode !== "test") return fail("決済環境が一致しません。", 503);
       const proof = await callOrderRpc(supabase, "amuhon_preprint_status", { p_order_id: orderId, p_upload_token_hash: tokenHash });
-      if (!proof.ok || proof.data?.state !== "ready") return fail("印刷データを確認できません。", 409);
+      if (!proof.ok || proof.data?.state !== "ready" || proof.data.deliveryConfirmed !== true) return fail("印刷データを確認できません。", 409);
     }
     const rights = await callOrderRpc(supabase, "check_amuhon_order_commercial_rights_v1", {
       p_order_id: orderId,

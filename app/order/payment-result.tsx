@@ -1,5 +1,6 @@
 "use client";
 
+import { checkCurrentEdition } from "@/lib/preprint-browser";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -91,6 +92,7 @@ export default function PaymentResult({ mode, orderId: rawOrderId, sessionId: ra
     setRetrying(true);
     setMessage("");
     try {
+      if (process.env.NEXT_PUBLIC_AMUHON_PREPRINT === "1") await checkCurrentEdition(orderId);
       const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/checkout`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", credentials: "same-origin",
       });
