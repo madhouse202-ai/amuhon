@@ -1,3 +1,4 @@
+import { paymentEvidence } from "../../../../lib/stripe-paid-evidence.ts";
 import { preprintEnabled } from "../../../../lib/order-production-gate.ts";
 import { verifyStripeWebhookSignature } from "../../../../lib/stripe-webhook-signature.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../../lib/order-checkout-server.ts";
@@ -118,6 +119,7 @@ export async function POST(request: Request) {
   let paymentState: "paid" | "duplicate";
   try {
     const result = await callOrderRpc(supabase, "apply_amuhon_stripe_checkout_paid_v2", {
+      ...await paymentEvidence(session, stripe.secretKey, event.account),
       p_event_id: event.id,
       p_event_type: event.type,
       p_order_id: orderId,
@@ -129,6 +131,9 @@ export async function POST(request: Request) {
       p_payment_intent_id: paymentIntent,
       p_livemode: stripe.livemode,
     });
+    if (result.ok && result.data?.state === "review_required" && result.data.orderId === orderId) {
+      return Response.json({ received: true }, { headers: { "Cache-Control": "no-store" } });
+    }
     if (!result.ok || !result.data || !["paid", "duplicate"].includes(String(result.data.state))) return fail(500);
     paymentState = result.data.state as "paid" | "duplicate";
   } catch {

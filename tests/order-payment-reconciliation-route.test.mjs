@@ -68,6 +68,10 @@ async function invoke({ order = dbContext(), stripe = stripeSession(), finalResu
     const url = new URL(String(input));
     calls.push({ url, init });
     if (url.pathname.endsWith("/get_amuhon_order_payment_reconciliation_v1")) return Response.json(order);
+    if (url.pathname==="/v1/account") return Response.json({id:"acct_fixture"});
+    if (url.pathname==="/v1/payment_intents/"+PAYMENT_INTENT_ID)
+      return Response.json({object:"payment_intent",id:PAYMENT_INTENT_ID,status:"succeeded",livemode:false,
+        amount:1980,amount_received:1980,currency:"jpy",metadata:stripe.metadata});
     if (url.origin === "https://api.stripe.com") return Response.json(stripe);
     if (url.pathname.endsWith("/reconcile_amuhon_stripe_checkout_paid_v1")) return Response.json(finalResult);
     throw new Error("unexpected_mock_fetch");
@@ -103,6 +107,16 @@ test("reconciles a matching paid Session through Stripe and the atomic service R
   assert.equal(args.p_currency, "jpy");
   assert.equal(args.p_payment_intent_id, PAYMENT_INTENT_ID);
   assert.equal(args.p_livemode, false);
+});
+
+test("a different historical session on a paid order reaches the shared review guard", async () => {
+  process.env.STRIPE_CHECKOUT_ACCOUNT_ID="acct_fixture";
+  const metadata={...stripeSession().metadata,edition_digest:"a".repeat(64),pricing_version:"v1"};
+  const {response,calls}=await invoke({order:dbContext({status:"paid",historical:true}),
+    stripe:stripeSession({metadata}),finalResult:{state:"review_required",orderId:ORDER_ID}});
+  assert.equal(response.status,409);
+  assert.equal(JSON.parse(calls[0].init.body).p_requested_session_id,SESSION_ID);
+  assert.equal(JSON.parse(calls.at(-1).init.body).p_evidence.verified,true);
 });
 
 test("already-paid orders do not call Stripe or mutate again", async () => {

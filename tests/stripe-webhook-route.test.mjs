@@ -46,6 +46,40 @@ async function invoke(event, { signatureHeader, mockFetch, mode = "test", stripe
   } finally { globalThis.fetch = oldFetch; }
 }
 
+test("v3 verifies account and intent before settlement, holds mismatched edition, retries unavailable reads", async t => {
+  const account = "acct_fixture";
+  const before = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  process.env.STRIPE_CHECKOUT_ACCOUNT_ID = account;
+  t.after(() => {
+    if (before === undefined) delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+    else process.env.STRIPE_CHECKOUT_ACCOUNT_ID = before;
+  });
+  const metadata = {...paidEvent().data.object.metadata, edition_digest:"a".repeat(64), pricing_version:"v1"};
+  const event = paidEvent({metadata,status:"complete"});
+  for (const scenario of ["ok","changed","unavailable"]) {
+    let proof;
+    const res = await invoke(event,{mockFetch:async (input,init)=>{
+      const path = new URL(input).pathname;
+      if (path === "/v1/account") return Response.json({id:account});
+      if (path === "/v1/payment_intents/pi_testABC123") {
+        if (scenario==="unavailable") return new Response(null,{status:429});
+        return Response.json({object:"payment_intent",id:"pi_testABC123",status:"succeeded",
+          amount:1980,amount_received:1980,currency:"jpy",livemode:false,
+          metadata:scenario==="ok"?metadata:{...metadata,edition_digest:"changed"}});
+      }
+      if (path.endsWith("/apply_amuhon_stripe_checkout_paid_v2")) {
+        proof=JSON.parse(init.body).p_evidence;
+        return Response.json({state:proof.verified?"paid":"review_required",orderId:ORDER_ID});
+      }
+      if (scenario==="ok") return Response.json({state:"queued",customerState:"queued"});
+      throw Error("unexpected outbox");
+    }});
+    assert.equal(res.status,scenario==="unavailable"?500:200);
+    if (scenario==="unavailable") assert.equal(proof,undefined);
+    else assert.deepEqual(proof,{account,edition:metadata.edition_digest,price:"v1",verified:scenario==="ok"});
+  }
+});
+
 test("signature verifier accepts the exact timestamped payload and rejects tampering or stale signatures", () => {
   const raw = Buffer.from("{\"event\":true}");
   const now = Math.floor(Date.now() / 1000);

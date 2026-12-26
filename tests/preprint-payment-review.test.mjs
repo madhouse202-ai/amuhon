@@ -41,6 +41,12 @@ async function inspect({order=db,after=order,sessions=[expired],intents=[],inter
   assert.doesNotMatch(JSON.stringify(r),/never-log|pi_settled|cs_test_|acct_fixture/);
   return r;
 }
+test("held historical payment survives an empty remote snapshot",async()=>{
+  const r=await inspect({order:{...db,held:true,history:[["prior","cs_test_old","pi_settled","MULTIPLE_PAYMENTS"]]}});
+  assert.equal(r.入金兆候,true);
+  assert.equal(r.Session参照数,2);
+  assert.ok(r.保留理由.includes("PAYMENT_REVIEW_REQUIRED") && r.保留理由.includes("MULTIPLE_PAYMENTS"));
+});
 test("paid earlier page survives latest expiry and missing webhook",async()=>{
   const r=await inspect({sessions:[expired,old],intents:[pi]});
   assert.equal(r.Session参照数,2);

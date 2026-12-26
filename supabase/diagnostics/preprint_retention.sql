@@ -12,7 +12,10 @@ with facts as (
     o.stripe_checkout_attempt_id is not null or o.stripe_checkout_started_at is not null
       or o.stripe_checkout_url is not null or o.stripe_checkout_expires_at is not null
       or o.stripe_checkout_livemode is not null as has_attempt,
-    o.stripe_payment_id is not null as has_payment,
+    o.checkout_review_hold,
+    o.stripe_payment_id is not null or exists(select from public.amuhon_checkout_attempts a
+      where a.order_id=o.id and a.state='paid') or exists(select from public.amuhon_checkout_payment_holds h
+      where h.order_id=o.id) as has_payment,
     exists(select from public.amuhon_stripe_webhook_events w where w.order_id=o.id) as has_event,
     exists(select from public.amuhon_stripe_webhook_events w where w.order_id=o.id
       and w.checkout_session_id is distinct from o.stripe_checkout_session_id) as other_session,
@@ -58,6 +61,7 @@ with facts as (
   ) item
 ), report as (
   select i.*, array_remove(array[
+    case when checkout_review_hold then '決済試行の運営確認が必要' end,
     case when review then '返金・紛争記録あり' end,
     case when printer_submission_status='on_hold' then '運営保留中' end,
     case when printer_submission_status in ('processing','submitted') then '入稿・発送処理中' end,

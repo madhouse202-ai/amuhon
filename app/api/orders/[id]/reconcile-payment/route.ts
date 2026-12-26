@@ -1,3 +1,4 @@
+import { paymentEvidence } from "../../../../../lib/stripe-paid-evidence.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
@@ -88,6 +89,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let contextResult: Awaited<ReturnType<typeof callOrderRpc>>;
   try {
     contextResult = await callOrderRpc(supabase, "get_amuhon_order_payment_reconciliation_v1", {
+      p_requested_session_id: requestedSessionId,
       p_order_id: orderId,
       p_upload_token_hash: uploadTokenHash,
     });
@@ -98,7 +100,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!contextResult.ok || !order || order.orderId !== orderId) {
     return fail("注文状況を確認できません。時間をおいて再試行してください。", 502);
   }
-  if (order.status === "paid") {
+  if (order.status === "paid" && order.historical !== true) {
     return Response.json({ state: "already_paid" }, { headers: { "Cache-Control": "no-store" } });
   }
 
@@ -106,7 +108,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const sessionId = order.sessionId;
   const expiresAtEpoch = order.sessionExpiresAtEpoch;
   const amountYen = order.amountYen;
-  if (order.status !== "ready_for_payment" || order.filesVerified !== true || order.priceConsistent !== true ||
+  const historicalPaid = order.status === "paid" && order.historical === true;
+  if ((!historicalPaid && order.status !== "ready_for_payment") || order.filesVerified !== true || order.priceConsistent !== true ||
       order.currency !== "JPY" || order.livemode !== stripe.livemode ||
       typeof attemptId !== "string" || !UUID_PATTERN.test(attemptId) ||
       typeof sessionId !== "string" || sessionId !== requestedSessionId ||
@@ -148,6 +151,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let applied: Awaited<ReturnType<typeof callOrderRpc>>;
   try {
     applied = await callOrderRpc(supabase, "reconcile_amuhon_stripe_checkout_paid_v1", {
+      ...await paymentEvidence(session, stripe.secretKey),
       p_order_id: orderId,
       p_upload_token_hash: uploadTokenHash,
       p_checkout_attempt_id: attemptId,
@@ -160,6 +164,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     });
   } catch {
     return fail("決済は確認できましたが、注文への反映を確認できません。注文状況を確認してください。", 503);
+  }
+  if (applied.ok && applied.data?.state === "review_required" && applied.data.orderId === orderId) {
+    return fail("入金記録の確認が必要です。再決済せず運営者にお問い合わせください。", 409);
   }
   if (!applied.ok || !applied.data || applied.data.orderId !== orderId ||
       !["paid", "already_paid"].includes(String(applied.data.state))) {

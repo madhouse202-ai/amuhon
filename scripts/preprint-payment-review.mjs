@@ -15,6 +15,13 @@ export function paymentReviewSql() {
       'attempt',o.stripe_checkout_attempt_id,'session',o.stripe_checkout_session_id,
       'intent',o.stripe_payment_id,'live',o.stripe_checkout_livemode,
       'expiry',floor(extract(epoch from o.stripe_checkout_expires_at)),
+      'held',o.checkout_review_hold,
+      'history',array(select jsonb_build_array(attempt_id,session_id,intent_id,kind) from (
+        select attempt_id,session_id,intent_id,state as kind from public.amuhon_checkout_attempts where order_id=o.id
+        union all select attempt_id,session_id,intent_id,reason from public.amuhon_checkout_payment_holds where order_id=o.id
+        union all select c.attempt_id,c.session_id,c.intent_id,'conflict' from public.amuhon_checkout_conflicts c
+          join public.amuhon_checkout_attempts a using(attempt_id) where a.order_id=o.id
+      ) h order by 1),
       'events',array(select distinct e.checkout_session_id from public.amuhon_stripe_webhook_events e
         where e.order_id=r."注文ID" order by 1),
       'inventory',r
@@ -83,6 +90,14 @@ function compare(db,sessions,intents,failure) {
   const refs=new Set(events);
   const attempts=new Set();
   const payments=new Set();
+  if (db.held) reasons.add("PAYMENT_REVIEW_REQUIRED");
+  for (const [attempt,session,intent,kind] of db.history??[]) {
+    attempts.add(attempt);
+    if (session) refs.add(session);
+    else reasons.add("DB_HISTORY_INCOMPLETE");
+    if (intent) payments.add(intent);
+    if (kind==="MULTIPLE_PAYMENTS") reasons.add(kind);
+  }
   if (db.session) refs.add(db.session);
   if (db.attempt) attempts.add(db.attempt);
   if (db.intent) payments.add(db.intent);
@@ -178,7 +193,7 @@ function compare(db,sessions,intents,failure) {
     history,
     sessions:refs.size,intents:payments.size,confirmedExpired:[...refs].filter(id=>
       sessions.get(id)?.status==="expired" && sessions.get(id)?.payment_status==="unpaid").length,
-    paymentSignal:Boolean(sawPaid || paid.size || db.intent || events.size || db.status==="paid"),
+    paymentSignal:Boolean(db.held || sawPaid || paid.size || db.intent || events.size || db.status==="paid"),
     paidCount:paid.size,
     reasons:[...reasons],
   };
@@ -204,7 +219,7 @@ export async function reviewPayments({readSnapshot,transport,account,timeout=800
   try {
     const latest=await readSnapshot(sql);
     for (const r of latest) {
-      if (r.status==="paid" || r.intent || r.events.length) latePayments.add(r.id);
+      if (r.held || r.status==="paid" || r.intent || r.events.length) latePayments.add(r.id);
     }
     changed=snapshotKey(rows)!==snapshotKey(latest);
   } catch { /* hold */ }

@@ -31,6 +31,18 @@ function retentionFixture() {
   ].join("\n");
 }
 const attempts=process.argv[2]==="--checkout-attempts";
+const link=process.argv[2]==="--payment-link";
+const inventory=payments || process.argv[2]==="--retention";
+const checkout=attempts || link || inventory;
+function paymentFixture() {
+  const helpers=readFileSync("tests/checkout-attempts.sql","utf8");
+  return [
+    link ? helpers.split("-- APPLY HISTORY")[0] : "",
+    sql("20261226000300"),sql("20261226000400"),
+    link ? helpers.slice(helpers.indexOf("create function dispatch"),helpers.indexOf("create table claims"))+
+      readFileSync("tests/payment-link.sql","utf8") : retentionFixture(),
+  ].join("\n");
+}
 function checkoutFixture() {
   return [
     sql("20261103000100","alter table public.amuhon_orders","do $$"),
@@ -45,7 +57,7 @@ function checkoutFixture() {
 const fixture = [
   "create role anon; create role authenticated; create role service_role;",
   sql("20261017000100","","-- The bucket is private"), sql("20261020000100"),
-  ...(attempts?[]:[sql("20261213025352","alter table public.amuhon_orders","-- Patch only")]),
+  ...(checkout?[]:[sql("20261213025352","alter table public.amuhon_orders","-- Patch only")]),
   sql("20261129000200","create or replace function public._amuhon_valid_body_pdf_page_count_v1","to service_role;")+"to service_role;",
   `alter table amuhon_orders add column body_pdf_size_bytes integer, add column cover_png_size_bytes integer,
     add column stripe_checkout_attempt_id uuid, add column stripe_checkout_session_id text,
@@ -56,11 +68,11 @@ const fixture = [
    $$select $1->0->>'id'='1' and current_setting('test.stopped',true) is distinct from 'yes'$$;`,
   sql("20261129000200","create or replace function public._amuhon_order_print_assets_ready_v1","create or replace function public.claim_amuhon_order_paid_notification"),
   sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
-  ...(attempts?checkoutFixture():[]),
+  ...(checkout?checkoutFixture():[]),
   sql("20261221000400"), sql("20261221000500"), sql("20261226000100"), sql("20261226000200"),
   "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
   attempts ? readFileSync("tests/checkout-attempts.sql","utf8").replace("-- APPLY HISTORY",()=>sql("20261226000300")) :
-  payments || process.argv[2] === "--retention" ? retentionFixture() :
+  link || inventory ? paymentFixture() :
     readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
 ];
 const run = spawnSync("docker",["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
