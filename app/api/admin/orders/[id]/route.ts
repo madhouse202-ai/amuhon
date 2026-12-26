@@ -155,7 +155,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const rawOrder = data as Record<string, unknown>;
     const { editorNotes: privateEditorNotes, ...safeOrder } = rawOrder;
     const editorNotesSummary = summarizeEditorNotes(privateEditorNotes);
-    const canDownloadAssets = rawOrder.canDownloadAssets === true && productionReadiness.assetsReady === true;
+    const canDownloadAssets = rawOrder.paymentState === "paid" && rawOrder.canDownloadAssets === true && productionReadiness.assetsReady === true;
     return Response.json({ order: {
       ...safeOrder,
       ...(editorNotesSummary ? { editorNotesSummary } : {}),

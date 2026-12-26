@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { calculateSpineWidthMm } from "../../../../lib/production.ts";
+import { paymentLabel, paymentEventLabel, type PaymentState } from "../../../../lib/admin-payment-labels.ts";
 
 type AdminOrderDetail = {
   id: string;
@@ -17,6 +18,11 @@ type AdminOrderDetail = {
   amountYen: number | null;
   currency: string | null;
   paymentStatus: string;
+  paymentState?: PaymentState;
+  paymentHistory?: Array<{
+    at:string|null; kind:string; amount:number|null; attempt:string|null;
+    session:string|null; intent:string|null; event:string|null;
+  }>;
   assetsVerified: boolean;
   canDownloadAssets: boolean;
   fulfillmentStatus: string;
@@ -133,10 +139,30 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
           <div><dt className="text-xs text-stone-500">注文番号</dt><dd>{order.orderNumber}</dd></div>
           <div><dt className="text-xs text-stone-500">ページ数</dt><dd>{order.pageCount ?? "未確定"}ページ</dd></div>
           <div><dt className="text-xs text-stone-500">販売価格（税込・送料込み）</dt><dd>{yen}</dd></div>
-          <div><dt className="text-xs text-stone-500">決済</dt><dd>{order.paymentStatus === "paid" ? "決済済み" : order.paymentStatus}</dd></div>
+          <div><dt className="text-xs text-stone-500">決済</dt><dd>{paymentLabel(order.paymentState ?? "unknown")}</dd></div>
           <div><dt className="text-xs text-stone-500">入稿状態</dt><dd>{{ not_submitted: "未処理", processing: "処理中", on_hold: "保留", submitted: "入稿済み", shipped: "発送済み" }[order.fulfillmentStatus] ?? order.fulfillmentStatus}</dd></div>
           <div><dt className="text-xs text-stone-500">製本ファイル検証</dt><dd>{order.assetsVerified ? "検証済み" : "未検証"}</dd></div>
         </dl>
+      </section>
+      <section className="rounded border border-stone-200 bg-white p-5">
+        <h2 className="font-semibold">決済試行と入金記録</h2>
+        <p className="mt-2 break-all text-sm">注文ID {order.id}</p>
+        <p className="text-sm">注文への入金反映 {order.paymentStatus==="paid"?"確認済み":"未確認"}</p>
+        {order.paymentState!=="paid" && <p className="my-3 rounded bg-amber-50 p-3 text-amber-950">
+          {paymentLabel(order.paymentState ?? "unknown")}。確認が済むまで入稿・発送・再決済の案内・データ削除を行わないでください。
+        </p>}
+        <p className="mt-2 text-xs text-stone-600">日時は試行開始時または記録時です。試行の金額は注文時の請求予定額です。通知の再受信は別の入金を意味しません。</p>
+        <ol className="divide-y text-sm">
+          {order.paymentHistory?.map((row,index)=><li key={index} className="break-all py-3">
+            <p>{row.at ? new Date(row.at).toLocaleString("ja-JP") : "日時不明"}　<strong>{paymentEventLabel(row.kind)}</strong>
+              {row.amount!==null ? "　"+row.amount.toLocaleString("ja-JP")+"円" : "　金額記録なし"}</p>
+            {row.attempt && <p>試行ID {row.attempt}</p>}
+            {row.session && <p>Checkout Session {row.session}</p>}
+            {row.intent && <p>PaymentIntent {row.intent}</p>}
+            {row.event && <p>Stripeイベント {row.event}</p>}
+          </li>)}
+        </ol>
+        {!order.paymentHistory?.length && <p className="mt-2 text-sm">決済試行の記録はありません。</p>}
       </section>
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">収録作品</h2>
@@ -212,7 +238,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       </section>
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">製本ファイル</h2>
-        {order.canDownloadAssets ? <div className="mt-3 flex flex-wrap gap-4">
+        {order.paymentState==="paid" && order.canDownloadAssets ? <div className="mt-3 flex flex-wrap gap-4">
           <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/body_pdf`}>本文PDFをダウンロード</a>
           <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/cover_png`}>表紙PNGをダウンロード</a>
         </div> : <p className="mt-3 text-sm text-stone-600">決済済みかつファイル検証済みの注文のみダウンロードできます。</p>}
@@ -220,7 +246,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">入稿前の確認</h2>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
-          <li>決済：{order.paymentStatus === "paid" ? "確認済み" : "未確認"}</li>
+          <li>決済：{paymentLabel(order.paymentState ?? "unknown")}</li>
           <li>生成済みPDF・表紙PNG：{order.productionReadiness?.assetsReady ? "検証済み" : "未準備"}</li>
           <li>作品の商用利用権：{order.productionReadiness?.rightsApproved ? "全作品確認済み" : "未確認・入稿不可"}</li>
           <li>本文最終ページ数：{order.productionReadiness?.pageCount ?? order.pageCount ?? "未確定"}ページ</li>
@@ -232,7 +258,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
         <h2 className="font-semibold">製本直送.comへの手動入稿</h2>
         {order.fulfillmentStatus === "shipped" && <p className="mt-3">発送済み</p>}
         {order.fulfillmentStatus === "submitted" && <p className="mt-3">入稿済み：{order.productionReadiness?.printerOrderNumber ?? "注文番号未登録"}</p>}
-        {order.fulfillmentStatus !== "shipped" && <div className="mt-4 grid max-w-xl gap-3">
+        {order.paymentState==="paid" && order.fulfillmentStatus !== "shipped" && <div className="mt-4 grid max-w-xl gap-3">
           <label className="grid gap-1 text-sm">次の状態
             <select value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className="rounded border border-stone-300 px-3 py-2">
               {(order.fulfillmentStatus === "not_submitted" ? ["processing", "on_hold", "submitted"] : order.fulfillmentStatus === "processing" ? ["on_hold", "submitted"] : order.fulfillmentStatus === "on_hold" ? ["processing", "submitted"] : ["shipped"]).map((status) => <option key={status} value={status}>{({ processing: "処理中", on_hold: "保留", submitted: "入稿済み", shipped: "発送済み" } as Record<string, string>)[status]}</option>)}
