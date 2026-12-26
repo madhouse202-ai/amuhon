@@ -11,6 +11,21 @@ function sql(prefix, start = "", stop = "") {
   if (a < 0 || b <= a) throw Error(prefix);
   return src.slice(a, b);
 }
+function retentionFixture() {
+  const report = readFileSync("supabase/diagnostics/preprint_retention.sql","utf8");
+  const query = report.slice(report.indexOf("with facts as"),report.lastIndexOf("rollback;"));
+  return [
+    sql("20261103000100","alter table public.amuhon_orders","do $$"),
+    sql("20261103000100","create table if not exists public.amuhon_stripe_webhook_events","alter table public.amuhon_stripe_webhook_events"),
+    sql("20261118000200","create table if not exists public.amuhon_order_fulfillment_events","create index"),
+    sql("20261020000300","create table if not exists public.amuhon_order_temp_upload_attempts","create index"),
+    sql("20261021000100","create table if not exists public.amuhon_order_validation_jobs","create index"),
+    "create temp view retention_report as " + query,
+    // Run the actual script with synthetic fixtures and assert within the same read-only snapshot.
+    readFileSync("tests/preprint-retention.sql","utf8").replace("-- REPORT HERE", () =>
+      report.replace("rollback;", "")),
+  ].join("\n");
+}
 const fixture = [
   "create role anon; create role authenticated; create role service_role;",
   sql("20261017000100","","-- The bucket is private"), sql("20261020000100"),
@@ -27,7 +42,8 @@ const fixture = [
   sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
   sql("20261221000400"), sql("20261221000500"), sql("20261226000100"), sql("20261226000200"),
   "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
-  readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
+  process.argv[2] === "--retention" ? retentionFixture() :
+    readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
 ];
 const run = spawnSync("docker",["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
   'export PGDATA=/tmp/pg; initdb -A trust --no-locale -E UTF8 >/dev/null; pg_ctl -o "-k /tmp -h localhost" -l /tmp/db.log -w start >/dev/null; psql -h /tmp -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse'],
