@@ -4,6 +4,7 @@ import test from "node:test";
 import { bookLayoutKey, defaultBookData } from "../lib/book.ts";
 import { startOrResume, currentEdition, checkCurrentEdition } from "../lib/preprint-browser.ts";
 import { POST } from "../app/api/orders/[id]/preprint/route.ts";
+import { POST as resumeStatus } from "../app/api/orders/[id]/status/route.ts";
 import { wakePreprint } from "../lib/preprint-wake.ts";
 import { getSupabaseServerConfig } from "../lib/order-checkout-server.ts";
 
@@ -60,11 +61,67 @@ test("recover lost response, reload same edition, retire only on change",async t
   assert.equal((await startOrResume(book)).id,id);
   assert.equal(attempts.length,2);
   await checkCurrentEdition(id);
+  sessionStorage.removeItem("amuhon-cover-page-count");
+  assert.equal((await startOrResume(book)).id,id);
+  await checkCurrentEdition(id);
+  assert.equal(attempts.length,2);
   book.coverColor="green";
+  await assert.rejects(startOrResume(book));
   save();
   await assert.rejects(checkCurrentEdition(id));
   assert.notEqual((await startOrResume(book)).id,id);
   assert.equal(retired,1);
+});
+
+test("resume status authenticates owner, reconciles older payments and never offers a second payment",async t=>{
+  config(t);
+  const account="acct_fixture",digest="a".repeat(64),price="20261213-v1";
+  const prior=process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  process.env.STRIPE_CHECKOUT_ACCOUNT_ID=account;
+  t.after(()=>{if(prior===undefined) delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;else process.env.STRIPE_CHECKOUT_ACCOUNT_ID=prior;});
+  const old={id:randomUUID(),seq:1,session:"cs_test_old",intent:null,state:"closed",expiry:123,account};
+  const current={id:randomUUID(),seq:2,session:"cs_test_now",intent:null,state:"session",expiry:456,account};
+  const history=[old,current];
+  let scenario="late";
+  const applied=[];
+  const meta=a=>({order_id:id,checkout_attempt_id:a.id,edition_digest:digest,pricing_version:price});
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    if(url.endsWith("/amuhon_preprint_status"))return Response.json({state:scenario==="stale"?"expired":"ready",digest,deliveryConfirmed:true});
+    if(url.endsWith("/get_amuhon_order_checkout_status"))return Response.json({orderId:id,status:"ready_for_payment",
+      checkoutState:"expired_review_required",filesVerified:true,priceConsistent:true,canCheckout:false});
+    if(url.endsWith("/amuhon_order_receipt"))return Response.json({review:false});
+    if(url.endsWith("/amuhon_resume_context"))return Response.json({state:"tracked",orderId:id,history,digest,price,amount:1480});
+    if(url.endsWith("/reconcile_amuhon_stripe_checkout_paid_v1")){
+      const args=JSON.parse(init.body);
+      applied.push(args);
+      return Response.json({orderId:id,state:args.p_checkout_attempt_id===old.id?"review_required":"paid"});
+    }
+    assert.equal(init.method,"GET");
+    if(url.endsWith("/account"))return Response.json({object:"account",id:account});
+    const a=url.endsWith("old")?old:current;
+    if(url.includes("/payment_intents/"))return Response.json({object:"payment_intent",id:"pi_"+a.session.slice(8),
+      livemode:false,amount:1480,amount_received:1480,status:"succeeded",currency:"jpy",metadata:meta(a)});
+    if(scenario==="unavailable")return new Response(null,{status:503});
+    const paid=scenario==="late" ? a===old : scenario==="current" && a===current;
+    return Response.json({object:"checkout.session",id:a.session,status:paid || scenario==="pending"?"complete":"expired",
+      payment_status:paid?"paid":"unpaid",mode:"payment",livemode:false,currency:"jpy",
+      client_reference_id:id,amount_total:1480,metadata:meta(a),expires_at:a.expiry,
+      payment_intent:paid?"pi_"+a.session.slice(8):null});
+  });
+  const call=auth=>resumeStatus(request("status",auth),{params:Promise.resolve({id})});
+  assert.equal((await call(false)).status,403);
+  scenario="stale";
+  assert.equal((await call(true)).status,409);
+  for(const [name,expected] of Object.entries({late:"review",current:"paid",pending:"pending",unavailable:"unknown",expired:"retry"})){
+    scenario=name;
+    const result=await (await call(true)).json();
+    assert.equal(result.resumeState,expected);
+    assert.equal(result.canCheckout,name==="expired");
+    assert.equal(result.status==="paid",name==="current");
+    assert.doesNotMatch(JSON.stringify(result),/cs_test_|pi_old|acct_fixture/);
+  }
+  assert.deepEqual(applied.map(r=>r.p_checkout_attempt_id),[old.id,current.id]);
+  assert.ok(applied.every(r=>r.p_evidence.verified));
 });
 
 test("no retire without cookie, no expiry for a paid or mismatched Stripe session",async t=>{

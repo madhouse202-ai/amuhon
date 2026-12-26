@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Upload } from "tus-js-client";
 
-import { checkCurrentEdition, currentEdition, preprintAction, preprintStatus, startOrResume } from "@/lib/preprint-browser";
+import { checkCurrentEdition, currentEdition, preprintAction, preprintStatus, resumeMessage, startOrResume } from "@/lib/preprint-browser";
 import { quoteOrderPrice, CURRENT_ORDER_PRICE_VERSION } from "@/lib/order-pricing";
 import { bookLayoutKey, loadBookData, type BookData } from "@/lib/book";
 import { formatAozoraAuthorDisplayName } from "@/lib/aozora-author-display";
@@ -42,6 +42,7 @@ const emptyCustomer: OrderCustomer = {
 
 type SavedDraft = { id: string; status: string; createdAt: string };
 type CheckoutSummary = {
+  resumeState?:string;
   orderNumber?: string; title?: string;
   status?: string;
   pageCount?: number | null;
@@ -112,7 +113,6 @@ export default function OrderPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [recoveryNotice, setRecoveryNotice] = useState("");
-  const [resume, setResume] = useState<string | null>(null);
   const [draft, setDraft] = useState<SavedDraft | null>(null);
   const [bodyPdfFile, setBodyPdfFile] = useState<File | null>(null);
   const [coverPngFile, setCoverPngFile] = useState<File | null>(null);
@@ -145,7 +145,7 @@ export default function OrderPage() {
     const retryAfter = (callback: () => void, delay: number) => {
       if (active) timer = setTimeout(callback, delay);
     };
-    async function poll(current:{id:string;digest:string}) {
+    async function poll(current:{id:string;digest:string;pages:number}) {
       try {
         const state = await preprintStatus(current.id);
         if (!active) return;
@@ -153,7 +153,7 @@ export default function OrderPage() {
           setPreparation("本の版を照合できません。完成画面に戻ってください。"); return;
         }
         if (state.status === "paid") {
-          setResume("/order/success?order_id="+current.id);
+          router.replace("/order/success?order_id="+current.id);
           setPreparation("この本のお支払いは完了しています。"); return;
         }
         if (state.preparation === "failed" || state.preparation === "expired") {
@@ -162,7 +162,7 @@ export default function OrderPage() {
         }
         if (state.filesVerified) {
           const quote = quoteOrderPrice(state.pageCount, state.pricingVersion);
-          if (!quote || state.pageCount !== declaredPageCount || quote.amountYen !== state.quotedAmountYen ||
+          if (!quote || state.pageCount !== current.pages || quote.amountYen !== state.quotedAmountYen ||
               !state.priceConsistent || state.pricingVersion !== CURRENT_ORDER_PRICE_VERSION) {
             setPreparation("ページ数または価格が一致しません。完成画面に戻ってください。"); return;
           }
@@ -186,14 +186,14 @@ export default function OrderPage() {
       }
     }
     void startOrResume(book).then(current => {
-      if (active) { setEdition(current); void poll(current); }
+      if (active) { setEdition(current); setDeclaredPageCount(current.pages); void poll(current); }
     }).catch(e => {
       if (!active) return;
       setPreparation(e instanceof Error && e.name === "Error" ? e.message : "接続を確認して再試行してください。");
       setRetryMode("resume");
     });
     return () => { active=false; clearTimeout(timer); };
-  }, [book, declaredPageCount, draft, retry]);
+  }, [book, draft, retry, router]);
 
   async function retryPreprint() {
     if (actionInProgressRef.current) return;
@@ -232,15 +232,19 @@ export default function OrderPage() {
     const statusPath = privateStagingTestMode
       ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/status`
       : `/api/orders/${encodeURIComponent(draft.id)}/status`;
-    void fetch(statusPath, { cache: "no-store", credentials: "same-origin" })
+    void fetch(statusPath, { method:SERVER_PREPRINT?"POST":"GET", cache: "no-store", credentials: "same-origin" })
       .then(async (response) => {
         if (!response.ok) throw new Error("status_unavailable");
         return await response.json() as CheckoutSummary;
       })
-      .then((summary) => { if (active) setCheckoutSummary(summary); })
+      .then((summary) => {
+        if (!active) return;
+        setCheckoutSummary(summary);
+        if (SERVER_PREPRINT && summary.status==="paid") router.replace("/order/success?order_id="+draft.id);
+      })
       .catch(() => { if (active) setCheckoutSummary(null); });
     return () => { active = false; };
-  }, [draft, filesSaved, privateStagingTestMode]);
+  }, [draft, filesSaved, privateStagingTestMode, router]);
 
   async function beginStripeCheckout() {
     if (!draft || !checkoutSummary?.canCheckout || (DIRECT_UPLOAD_EXPERIMENT && !privateStagingTestMode) || actionInProgressRef.current) return;
@@ -274,6 +278,7 @@ export default function OrderPage() {
       }
       window.location.assign(checkoutUrl.toString());
     } catch (checkoutError) {
+      if (SERVER_PREPRINT) setCheckoutSummary(null);
       setError(checkoutError instanceof Error ? checkoutError.message : "決済を開始できませんでした。");
       actionInProgressRef.current = false;
       setSaving(false);
@@ -288,10 +293,13 @@ export default function OrderPage() {
         ? `/api/private-staging-order-flow/${encodeURIComponent(draft.id)}/status`
         : `/api/orders/${encodeURIComponent(draft.id)}/status`;
       const response = await fetch(statusPath, {
+        method:SERVER_PREPRINT?"POST":"GET",
         cache: "no-store", credentials: "same-origin",
       });
       if (!response.ok) throw new Error("status_unavailable");
-      setCheckoutSummary(await response.json() as CheckoutSummary);
+      const summary=await response.json() as CheckoutSummary;
+      setCheckoutSummary(summary);
+      if (SERVER_PREPRINT && summary.status==="paid") router.replace("/order/success?order_id="+draft.id);
       setError("");
     } catch {
       setError("検証済みファイルと価格を確認できませんでした。時間をおいて再確認してください。");
@@ -829,7 +837,6 @@ export default function OrderPage() {
   if (draft) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
-        {resume && <a className="block rounded border p-4 underline" href={resume}>前回の注文・お支払い状況を確認する</a>}
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         {privateStagingTestMode && <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定テスト・staging／Stripe test modeです。正式な法務承認は記録せず、住所・連絡先・通知・発送・一般注文には接続しません。</p>}
         {checkoutSummary?.orderNumber && <p>{checkoutSummary.orderNumber} 『{checkoutSummary.title}』</p>}
@@ -898,20 +905,21 @@ export default function OrderPage() {
             </button>
           </section>
         )}
-        {filesSaved && <p className="mt-3 text-sm text-stone-600" role="status">{usesDirectUpload
+        {filesSaved && SERVER_PREPRINT && <p role="status">{resumeMessage(checkoutSummary?.resumeState)}</p>}
+        {filesSaved && !SERVER_PREPRINT && <p className="mt-3 text-sm text-stone-600" role="status">{usesDirectUpload
           ? "本のデータを受け取りました。内容確認が完了するまで、そのままお待ちください。"
           : "本のデータを受け取りました。価格が表示されたら、お支払いに進めます。"}</p>}
         {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary?.canCheckout && (
           <button className="mt-5 min-h-12 w-full break-words rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50 sm:w-auto" type="button" onClick={() => void beginStripeCheckout()} disabled={saving}>
-            {saving ? "お支払い画面を準備中……" : privateStagingTestMode ? "Stripeテスト決済へ進む" : "税込・送料込み価格を確認して決済へ進む"}
+            {saving ? "お支払い画面を準備中……" : privateStagingTestMode ? "Stripeテスト決済へ進む" : checkoutSummary.resumeState==="open" ? "同じお支払い画面に戻る" : "税込・送料込み価格を確認して決済へ進む"}
           </button>
         )}
-        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && !checkoutSummary && (
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && (!checkoutSummary || (SERVER_PREPRINT && !checkoutSummary.canCheckout)) && (
           <button className="mt-4 rounded-lg border border-stone-400 px-5 py-3 disabled:opacity-50" type="button" onClick={() => void retryCheckoutStatus()} disabled={checkingCheckoutStatus}>
             {checkingCheckoutStatus ? "価格を確認中……" : "価格とお支払いの準備状況を再確認"}
           </button>
         )}
-        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary && !checkoutSummary.canCheckout && (
+        {filesSaved && !SERVER_PREPRINT && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary && !checkoutSummary.canCheckout && (
           <p className="mt-4 text-sm text-amber-800">{priceUnavailable
             ? "価格を確認できませんでした。再確認しても解決しない場合はお問い合わせください。"
             : "お支払いの準備がまだできていません。本の内容を確認し、価格が表示されてからお進みください。"}</p>
@@ -962,7 +970,6 @@ export default function OrderPage() {
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
       <Link href="/final" className="inline-flex min-h-11 items-center py-2 text-sm font-medium underline underline-offset-4">完成した本の確認に戻る</Link>
       <div className="mt-5">
-        {resume && <a className="block rounded border p-4 underline" href={resume}>前回の注文・お支払い状況を確認する</a>}
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         <h1 className="text-3xl font-bold">{privateStagingTestMode ? "本人限定テスト注文" : "注文内容と配送先"}</h1>
         <p className="mt-2 text-sm text-stone-600">{privateStagingTestMode

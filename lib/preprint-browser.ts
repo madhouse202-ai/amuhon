@@ -2,15 +2,28 @@ import { bookLayoutKey, loadBookData, type BookData } from "./book.ts";
 import { isSubmissionPageCount } from "./production.ts";
 
 const LAST = "amuhon-preprint-id";
+const PREVIEW = "amuhon-preprint-version";
 const PENDING = "amuhon-preprint-pending";
 const ID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const changed = "本の内容が変わりました。完成画面からもう一度お進みください。";
+
+export function resumeMessage(state?:string) {
+  switch (state) {
+    case "review": return "運営者が入金記録を確認します。お支払いをやり直さずにお待ちください。";
+    case "unknown": return "入金状況を確認できません。再決済せず、時間をおいて状況をご確認ください。";
+    case "pending": return "お支払いの確認中です。再決済せず、しばらくして状況をご確認ください。";
+    case "open": return "前回のお支払い画面から続けられます。";
+    case "retry": return "前回のお支払い期限が切れ、未入金を確認しました。同じ注文でお支払いに進めます。";
+    case "ready": case "legacy": return "本の内容と金額をご確認ください。";
+    default: return "注文状況を確認しています。";
+  }
+}
 
 export function preprintSelection(book: BookData, preview: {
   worksKey?: string; coverKey?: string; sourceHashes?: string[]; bodyPdfPageCount?: number;
 }) {
   if (preview.worksKey !== bookLayoutKey(book) || preview.coverKey !== JSON.stringify([book.coverStyle,book.coverColor]) ||
-      !isSubmissionPageCount(preview.bodyPdfPageCount ?? -1) || !Array.isArray(preview.sourceHashes) ||
+      typeof preview.bodyPdfPageCount!=="number" || !isSubmissionPageCount(preview.bodyPdfPageCount) || !Array.isArray(preview.sourceHashes) ||
       preview.sourceHashes.length !== book.works.length ||
       preview.sourceHashes.some(hash => !/^[a-f0-9]{64}$/.test(hash))) throw Error(changed);
   return {
@@ -22,12 +35,16 @@ export function preprintSelection(book: BookData, preview: {
 }
 
 export async function currentEdition(book = loadBookData()) {
-  const preview = JSON.parse(sessionStorage.getItem("amuhon-cover-page-count") ?? "{}");
+  const saved = sessionStorage.getItem("amuhon-cover-page-count");
+  const fallback = saved===null ? JSON.parse(localStorage.getItem(PREVIEW) ?? "null") : null;
+  const preview = fallback ? {...fallback,worksKey:bookLayoutKey(book),coverKey:JSON.stringify([book.coverStyle,book.coverColor])}
+    : JSON.parse(saved ?? "{}");
   const selection = preprintSelection(book,preview);
   const bytes = new TextEncoder().encode(JSON.stringify(selection));
   const hash = await crypto.subtle.digest("SHA-256",bytes);
   const digest = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2,"0")).join("");
-  return {selection,digest};
+  if (fallback && (fallback.id!==localStorage.getItem(LAST) || fallback.digest!==digest)) throw Error(changed);
+  return {selection,digest,restored:Boolean(fallback)};
 }
 
 export async function preprintAction(id:string, action:string, data:Record<string,unknown>={}) {
@@ -42,7 +59,7 @@ export async function preprintAction(id:string, action:string, data:Record<strin
 
 export async function preprintStatus(id:string) {
   if (!ID.test(id)) throw Error(changed);
-  const response = await fetch("/api/orders/"+id+"/status",{cache:"no-store",signal:AbortSignal.timeout(15000)});
+  const response = await fetch("/api/orders/"+id+"/status",{method:"POST",credentials:"same-origin",cache:"no-store",signal:AbortSignal.timeout(30000)});
   if (!response.ok) throw Error("注文状況を取得できません。前回と同じブラウザーで再確認してください。");
   return response.json();
 }
@@ -55,18 +72,26 @@ export async function checkCurrentEdition(id:string) {
 }
 
 export async function startOrResume(book: BookData) {
-  const {selection,digest} = await currentEdition(book);
+  const {selection,digest,restored} = await currentEdition(book);
+  function remember(id:string) {
+    localStorage.setItem(PREVIEW,JSON.stringify({id,digest,sourceHashes:selection.sourceHashes,
+      bodyPdfPageCount:selection.declaredBodyPdfPageCount}));
+    return {id,digest,pages:selection.declaredBodyPdfPageCount};
+  }
   async function start() {
     if ((await currentEdition()).digest !== digest) throw Error(changed);
     const last = localStorage.getItem(LAST);
     if (last) {
       const status = await preprintStatus(last);
-      if (status.digest === digest && status.preparation !== "expired") return {id:last,digest};
+      if (status.digest === digest && status.preparation !== "expired") return remember(last);
+      if (restored || status.review || ["unknown","pending","review"].includes(status.resumeState))
+        throw Error("前の注文を確認中です。再決済せず注文状況をご確認ください。");
       if (status.status !== "paid") {
         const closed = await preprintAction(last,"retire");
         if (!closed.retired) throw Error("前の注文の入金状況をご確認ください。");
       }
     }
+    if (restored) throw Error(changed);
     let pending = JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
     if (pending?.digest !== digest) {
       pending = {digest,idempotencyKey:crypto.randomUUID(),resumeSecret:
@@ -80,7 +105,7 @@ export async function startOrResume(book: BookData) {
     if (!response.ok || !ID.test(result.order?.id)) throw Error(result.error ?? "注文情報を保存できませんでした。");
     localStorage.setItem(LAST,result.order.id);
     sessionStorage.removeItem(PENDING);
-    return {id:result.order.id as string,digest};
+    return remember(result.order.id);
   }
   return navigator.locks ? navigator.locks.request("amuhon-preprint",start) : start();
 }

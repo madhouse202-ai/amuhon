@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { inspectResume, readStripeObject } from "../../../../../lib/order-resume-server.ts";
 
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
@@ -36,14 +37,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-async function readStripeObject(path: string, secretKey: string) {
-  const response = await fetch("https://api.stripe.com/v1/" + path, {
-    method: "GET", headers: { Authorization: `Bearer ${secretKey}` },
-    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) return null;
-  const value: unknown = await response.json();
-  return isRecord(value) ? value : null;
+function alreadyPaid() {
+  return Response.json({alreadyPaid:true},{headers:{"Cache-Control":"no-store"}});
 }
 
 function matchesEdition(session: Record<string, unknown>, digest: string, price: string) {
@@ -181,9 +176,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     if (preprint) {
       if (!account || !/^acct_[A-Za-z0-9]+$/.test(account)) return fail("決済先の設定を確認できません。", 503);
-      begin = await callOrderRpc(supabase,"begin_amuhon_order_checkout_v3",{...start,p_account_id:account});
+      const resume=await inspectResume(supabase,owner,digest,true);
+      if (resume.state==="paid" || resume.paid) return alreadyPaid();
+      if (resume.state==="review") return fail("運営者が入金記録を確認します。再決済は不要です。",409);
+      if (resume.state==="unknown" || resume.state==="pending")
+        return fail("お支払いを確認中です。再決済せず、注文状況をご確認ください。",409);
+      begin = resume.state==="retry"
+        ? await callOrderRpc(supabase,"amuhon_renew_checkout",{...owner,p_account_id:account,
+            p_checkout_attempt_id:start.p_checkout_attempt_id,p_snapshot:resume.snapshot,p_expired:resume.expired})
+        : await callOrderRpc(supabase,"begin_amuhon_order_checkout_v3",{...start,p_account_id:account});
       // Only reopen a previously recorded v2 session. Never downgrade a failed v3 creation.
-      if (!begin.ok && (begin.data?.message === "CHECKOUT_HISTORY_UNKNOWN" || begin.data?.message === "CHECKOUT_BINDING_MISMATCH")) {
+      if (resume.state==="legacy" && !begin.ok && (begin.data?.message === "CHECKOUT_HISTORY_UNKNOWN" || begin.data?.message === "CHECKOUT_BINDING_MISMATCH")) {
         const prior = await callOrderRpc(supabase,"get_amuhon_order_payment_reconciliation_v1",owner);
         const old = prior.data;
         if (!prior.ok || !old || old.status !== "ready_for_payment" || old.orderId !== orderId ||
@@ -205,7 +208,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("注文の決済条件を確認できませんでした。時間をおいて再試行してください。", 502);
   }
   if (!begin.ok || !begin.data) return fail("この注文は決済を開始できません。ファイル検証・ページ数・価格を確認してください。", 409);
-  if (begin.data.state === "paid") return fail("この注文の決済はすでに確認されています。", 409);
+  if (begin.data.state === "paid" && begin.data.orderId===orderId && begin.data.livemode===stripe.livemode) return alreadyPaid();
   try {
     const rightsAfterBegin = await callOrderRpc(supabase, "check_amuhon_order_commercial_rights_v1", {
       p_order_id: orderId,

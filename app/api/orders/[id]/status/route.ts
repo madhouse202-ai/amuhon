@@ -1,4 +1,6 @@
 import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
+import { inspectResume } from "../../../../../lib/order-resume-server.ts";
+import { validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderReadOrigin } from "../../../../../lib/order-checkout-server.ts";
@@ -8,6 +10,11 @@ export const dynamic = "force-dynamic";
 
 function fail(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!preprintEnabled() || !validOrderPostOrigin(request)) return fail("注文状況を確認できません。",403);
+  return GET(request,context);
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -25,6 +32,15 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       if (!proof.data?.state) return fail("注文の版を確認できません。",409);
       edition = {digest:proof.data.digest, deliveryConfirmed:proof.data.deliveryConfirmed === true};
       if (proof.data.state !== "ready") {
+        // A stale edition must not implicitly retire an order with a payment history.
+        if (proof.data.state==="expired" || proof.data.state==="failed") {
+          const previous=await callOrderRpc(config,"get_amuhon_order_checkout_status",{
+            p_order_id:id,p_upload_token_hash:hashOrderUploadToken(token),
+          });
+          if (!previous.ok || previous.data?.orderId!==id || previous.data.checkoutState!=="not_started") {
+            return fail("お支払い履歴の確認が必要です。再注文せず運営者にお問い合わせください。",409);
+          }
+        }
         return Response.json({ ...edition, preparation: proof.data.state, filesVerified: false, canCheckout: false }, { headers: { "Cache-Control": "no-store" } });
       }
     }
@@ -37,12 +53,20 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token),
     }) : null;
     if (receipt && (!receipt.ok || !receipt.data)) return fail("注文情報の再確認が必要です。", 503);
+    const resume = receipt && edition.deliveryConfirmed && typeof edition.digest==="string"
+      ? await inspectResume(config,{p_order_id:id,p_upload_token_hash:hashOrderUploadToken(token)},
+          edition.digest,request.method==="POST").catch(()=>({state:"unknown" as const,paid:false}))
+      : null;
+    const paid = result.data.status==="paid" || resume?.state==="paid" || resume?.paid===true;
+    const eligible = resume?.state==="retry" ? result.data.checkoutState==="expired_review_required" :
+      result.data.canCheckout===true && (!receipt || (resume && ["ready","open","legacy"].includes(resume.state)));
     return Response.json({
       ...edition,
       orderNumber: receipt?.data?.orderNumber,
       title: receipt?.data?.title,
-      review: receipt?.data?.review,
-      status: result.data.status,
+      review: receipt?.data?.review || resume?.state==="review",
+      resumeState: resume?.state,
+      status: paid ? "paid" : result.data.status,
       pageCount: result.data.pageCount,
       pricingVersion: result.data.pricingVersion,
       filesVerified: result.data.filesVerified === true,
@@ -50,7 +74,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       amountYen: result.data.amountYen,
       currency: result.data.currency,
       priceConsistent: result.data.priceConsistent === true,
-      canCheckout: result.data.canCheckout === true && (!preprintEnabled() || edition.deliveryConfirmed === true),
+      canCheckout: !paid && Boolean(eligible) && (!receipt || (result.data.filesVerified===true &&
+        result.data.priceConsistent===true && !receipt.data?.review)),
       checkoutState: result.data.checkoutState,
       livemode: result.data.livemode === true ? true : result.data.livemode === false ? false : null,
     }, { headers: { "Cache-Control": "no-store" } });

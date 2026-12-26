@@ -759,6 +759,18 @@ function preprintCheckout(t, options={}) {
       const args=JSON.parse(init.body);
       switch(url.split("/").at(-1)){
         case "amuhon_preprint_status":return Response.json({state:options.proof??"ready",deliveryConfirmed:true,digest});
+        case "amuhon_resume_context":
+          if(options.resume) return Response.json({state:options.resume});
+          if(options.legacy) return Response.json({state:"legacy"});
+          if(state.stored || options.expired) return Response.json({
+            state:"tracked",orderId:ORDER_ID,price:base.pricingVersion,digest,amount:1480,
+            history:[{id:attemptId,session:options.expired?"cs_test_old":session.id,seq:1,
+              account,state:"session",expiry:options.expired?expiresAtEpoch-7200:expiresAtEpoch,
+              intent:options.expired?null:session.payment_intent}]});
+          return Response.json({state:"ready"});
+        case "amuhon_renew_checkout":
+          state.renew=args;
+          return Response.json({...base,state:"reserved"});
         case "check_amuhon_order_commercial_rights_v1":return Response.json({approved:!options.stopped});
         case "get_amuhon_order_rights_snapshot_v1":return Response.json({works:[LEGACY_ORDER_WORK]});
         case "get_amuhon_stripe_checkout_allowed_hosts_v1":return Response.json({hosts:["checkout.stripe.com"]});
@@ -798,7 +810,13 @@ function preprintCheckout(t, options={}) {
       if(options.lost && state.posts.length===1) throw Error("mock lost response");
       return Response.json({...session,...options.response});
     }
-    if(url==="https://api.stripe.com/v1/checkout/sessions/"+session.id && init.method==="GET"){
+      if(url==="https://api.stripe.com/v1/checkout/sessions/cs_test_old" && init.method==="GET")
+        return Response.json({...session,id:"cs_test_old",status:"expired",expires_at:expiresAtEpoch-7200,
+          payment_intent:null,...options.current});
+      if(url==="https://api.stripe.com/v1/payment_intents/pi_fixture" && init.method==="GET")
+        return Response.json({id:"pi_fixture",object:"payment_intent",livemode:false,status:"requires_payment_method",
+          currency:"jpy",amount:1480,amount_received:0,metadata:session.metadata});
+      if(url==="https://api.stripe.com/v1/checkout/sessions/"+session.id && init.method==="GET"){
       state.reads++;
       return Response.json({...session,...options.current});
     }
@@ -814,7 +832,7 @@ test("preprint reserves, claims and records the same edition and intent, reload 
   assert.equal((await send()).status,200);
   assert.equal((await send()).status,200);
   assert.equal(state.posts.length,1);
-  assert.equal(state.reads,1);
+  assert.equal(state.reads,2);
   const [{body,key}]=state.posts;
   assert.equal(key,`amuhon-order-test-${ORDER_ID}-${attemptId}`);
   assert.equal(state.begins[0].p_account_id,account);
@@ -829,6 +847,23 @@ test("preprint reserves, claims and records the same edition and intent, reload 
   assert.equal(state.records[0].p_session_id,"cs_test_abc123");
   assert.equal(state.records[0].p_account_id,account);
 });
+test("preprint renews only after checking the expired session",async t=>{
+  const {state,send}=preprintCheckout(t,{expired:true});
+  assert.equal((await send()).status,200);
+  assert.equal(state.posts.length,1);
+  assert.deepEqual(state.renew.p_expired,[{session:"cs_test_old",intent:null,expiredUnpaid:true,canceledOrAbsent:true}]);
+});
+for(const opts of [{resume:"review"},{resume:"unknown"},{resume:"paid"},
+  {expired:true,current:{status:"complete"}},{expired:true,current:{metadata:{}}}]){
+  test("resume prevents a second charge "+JSON.stringify(opts),async t=>{
+    const {state,send}=preprintCheckout(t,opts);
+    const response=await send();
+    if(opts.resume==="paid") assert.equal((await response.json()).alreadyPaid,true);
+    else assert.equal(response.status,409);
+    assert.equal(state.renew,undefined);
+    assert.equal(state.posts.length+state.claims.length,0);
+  });
+}
 test("preprint concurrent requests send once",async t=>{
   const {state,send}=preprintCheckout(t);
   assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status).sort(),[200,409]);
@@ -842,7 +877,7 @@ for(const scenario of ["lost","failRecord","lostCommit"]){
     assert.equal((await send()).status,200);
     assert.equal(state.posts.length,scenario==="lostCommit"?1:2);
     assert.deepEqual(state.posts[0],state.posts.at(-1));
-    assert.equal(state.reads,1);
+    assert.equal(state.reads,scenario==="lostCommit"?2:1); // persisted history + final redirect check
     assert.equal(state.records.at(-1).p_intent_id,null);
   });
 }

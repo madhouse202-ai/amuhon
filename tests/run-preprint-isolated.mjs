@@ -31,7 +31,8 @@ function retentionFixture() {
   ].join("\n");
 }
 const attempts=process.argv[2]==="--checkout-attempts";
-const link=process.argv[2]==="--payment-link";
+const resume=process.argv[2]==="--resume";
+const link=resume || process.argv[2]==="--payment-link";
 const inventory=payments || process.argv[2]==="--retention";
 const checkout=attempts || link || inventory;
 function paymentFixture() {
@@ -40,7 +41,8 @@ function paymentFixture() {
     link ? helpers.split("-- APPLY HISTORY")[0] : "",
     sql("20261226000300"),sql("20261226000400"),
     link ? helpers.slice(helpers.indexOf("create function dispatch"),helpers.indexOf("create table claims"))+
-      readFileSync("tests/payment-link.sql","utf8") : retentionFixture(),
+      (resume ? sql("20261226000500")+"\n"+readFileSync("tests/checkout-resume.sql","utf8") :
+        readFileSync("tests/payment-link.sql","utf8")) : retentionFixture(),
   ].join("\n");
 }
 function checkoutFixture() {
