@@ -116,6 +116,10 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       ]);
       if (!readinessResult.error && readinessResult.data && typeof readinessResult.data === "object" && !Array.isArray(readinessResult.data)) {
         const candidate = readinessResult.data as Record<string, unknown>;
+        if (candidate.generation === "preprint" && typeof candidate.renderState === "string" &&
+            ["queued", "rendering", "succeeded", "failed"].includes(candidate.renderState)) {
+          pdfRenderJob = { state: candidate.renderState, generation: "preprint" };
+        }
         productionReadiness = {
           rightsApproved: candidate.rightsApproved === true,
           assetsReady: candidate.assetsReady === true,

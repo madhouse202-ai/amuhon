@@ -1,4 +1,5 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { freezeEdition } from "../../../lib/preprint-source.ts";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 import { validateOrderCustomer, type OrderBookSnapshot, type OrderDraftRequest } from "../../../lib/order.ts";
 import { hashOrderUploadToken } from "../../../lib/order-upload-token.ts";
@@ -13,6 +14,7 @@ import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../lib/ord
 import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
 import { parseEditorNotes } from "../../../lib/editor-notes.ts";
 
+export const maxDuration = 120;
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -147,16 +149,24 @@ export async function POST(request: Request) {
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw.idempotencyKey)
     ? raw.idempotencyKey
     : null;
+  const preprint = preprintEnabled();
   const { customer, errors } = validateOrderCustomer(raw.customer);
   const bookSelection = parseBookSelection(raw.book);
   const declaredBodyPdfPageCount = safePageCount(raw.declaredBodyPdfPageCount);
-  if (!idempotencyKey || !customer || !bookSelection || declaredBodyPdfPageCount === undefined) {
+  if (!idempotencyKey || (!preprint && !customer) || !bookSelection || declaredBodyPdfPageCount === undefined) {
     return Response.json({
       error: "入力内容または本の情報を確認してください。",
       fields: errors,
     }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
 
+  const sourceHashes = raw.sourceHashes;
+  if (preprint && (raw.customer !== undefined || !declaredBodyPdfPageCount ||
+      !Array.isArray(sourceHashes) || sourceHashes.length !== bookSelection.workIds.length ||
+      !sourceHashes.every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) ||
+      typeof raw.resumeSecret !== "string" || !/^[a-f0-9]{64}$/.test(raw.resumeSecret))) {
+    return errorResponse("完成画面で本文を再確認してください。", 400);
+  }
   const supabaseUrl = process.env.SUPABASE_URL;
   const serviceCredential = getSupabaseServiceCredential();
   const rateLimitSecret = process.env.ORDER_RATE_LIMIT_SECRET;
@@ -184,9 +194,20 @@ export async function POST(request: Request) {
   if (!rightsConfig || rightsConfig.url.origin !== databaseUrl.origin) {
     return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
   }
-  let requestPayload: OrderDraftRequest;
+  const sources: ReturnType<typeof freezeEdition>[] = [];
+  let sourceSize = 0;
+  let requestPayload: Omit<OrderDraftRequest,"customer"> & {customer: OrderDraftRequest["customer"] | null};
   try {
-    const resolved = await resolveAozoraWorkEditionsWithCatalog(bookSelection.workIds, fetch, true);
+    const resolved = await resolveAozoraWorkEditionsWithCatalog(bookSelection.workIds, fetch, true,
+      preprint ? (bytes, type, index) => {
+        const frozen = freezeEdition(bytes, type);
+        sourceSize += frozen.gzip.length + 200;
+        if (sourceSize > 4 * 1024 * 1024) throw new Error("source_limit");
+        sources[index] = frozen;
+      } : undefined);
+    if (preprint && Array.isArray(sourceHashes) && sources.some((item, i) => item.sha256 !== sourceHashes[i])) {
+      return errorResponse("プレビュー後に本文が変更されました。完成画面で再確認してください。", 409);
+    }
     const changed = resolved.works.findIndex((w, i) => bookSelection.editions[i] !== undefined && w.xhtmlUrl !== bookSelection.editions[i]);
     if (changed >= 0) return errorResponse((changed + 1) + "作品目の本文URLが変更されました。下書きを保持しています。選書画面で版を再確認してください。", 409);
     if (Buffer.byteLength(JSON.stringify(resolved.works)) > MAX_BOOK_BYTES) return errorResponse("書誌の合計容量を超えました。", 413);
@@ -239,15 +260,19 @@ export async function POST(request: Request) {
       },
       declaredBodyPdfPageCount,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === "source_limit") return errorResponse("本文の保存上限を超えました。収録作品を減らしてください。", 413);
     return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);
   }
 
-  const uploadToken = randomBytes(32).toString("base64url");
+  const uploadToken = preprint ? createHmac("sha256", rateLimitSecret)
+    .update("preprint-v1:" + idempotencyKey + ":" + raw.resumeSecret).digest("base64url") : randomBytes(32).toString("base64url");
   const args = {
     p_order_id: randomUUID(),
     p_idempotency_key: requestPayload.idempotencyKey,
-    p_customer: requestPayload.customer,
+    p_customer: preprint ? {} : requestPayload.customer,
+    ...(preprint ? { p_sources: sources, p_request_digest: createHash("sha256")
+      .update(JSON.stringify({book: raw.book, declaredBodyPdfPageCount, sourceHashes})).digest("hex") } : {}),
     p_book_snapshot: requestPayload.book,
     p_declared_body_pdf_page_count: requestPayload.declaredBodyPdfPageCount,
     p_rate_limit_key_hash: rateLimitKeyHash,
@@ -263,6 +288,7 @@ export async function POST(request: Request) {
         Accept: "application/json",
       }),
       body: JSON.stringify(args),
+      redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(10_000),
     });
@@ -275,7 +301,7 @@ export async function POST(request: Request) {
       return errorResponse("注文を保存できませんでした。入力内容は保存されていません。時間をおいて再試行してください。", 502);
     }
 
-    if (!result || typeof result.id !== "string" || !["draft", "preparing"].includes(String(result.status)) || typeof result.createdAt !== "string") {
+    if (!result || typeof result.id !== "string" || !(preprint ? ["draft","preparing","ready_for_payment"] : ["draft","preparing"]).includes(String(result.status)) || typeof result.createdAt !== "string") {
       return errorResponse("注文保存結果を確認できませんでした。時間をおいて同じ画面から再試行してください。", 502);
     }
     if (result.uploadTokenAccepted !== true) {

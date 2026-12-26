@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createSupabaseServiceHeaders,
   getSupabaseServiceCredential,
@@ -47,9 +48,9 @@ export function parsePdfRenderQueueConfig(env: QueueEnvironment): QueueConfig | 
   }
 }
 
-async function readJsonBounded(response: Response): Promise<unknown> {
+async function readJsonBounded(response: Response, max = RPC_LIMIT): Promise<unknown> {
   const length = response.headers.get("content-length");
-  if (length && /^\d+$/.test(length) && Number(length) > RPC_LIMIT) {
+  if (length && /^\d+$/.test(length) && Number(length) > max) {
     await response.body?.cancel().catch(() => undefined);
     throw new PdfRenderQueueAdapterError();
   }
@@ -62,7 +63,7 @@ async function readJsonBounded(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > RPC_LIMIT) {
+      if (total > max) {
         await reader.cancel().catch(() => undefined);
         throw new PdfRenderQueueAdapterError();
       }
@@ -114,7 +115,7 @@ export function createSupabasePdfRenderQueueAdapter(
   env: QueueEnvironment = process.env,
   fetchImpl: typeof fetch = fetch,
   options: PdfRenderQueueOptions = {},
-): PdfRenderQueueRpc & PdfRenderQueueStorage {
+): PdfRenderQueueRpc & PdfRenderQueueStorage & { readSources(id: string, lease: string): Promise<unknown> } {
   const config = parsePdfRenderQueueConfig(env);
   if (!config) throw new PdfRenderQueueAdapterError();
   const validConfig: QueueConfig = config;
@@ -152,10 +153,14 @@ export function createSupabasePdfRenderQueueAdapter(
       await response.body?.cancel().catch(() => undefined);
       throw new PdfRenderQueueAdapterError();
     }
-    return readJsonBounded(response);
+    return readJsonBounded(response, name === "read_amuhon_preprint_sources" ? 4 * 1024 * 1024 : RPC_LIMIT);
   }
 
   return {
+    async readSources(id, lease) {
+      if (!preprint || !UUID.test(id) || !UUID.test(lease)) throw new PdfRenderQueueAdapterError();
+      return rpc("read_amuhon_preprint_sources", {p_order_id: id, p_lease: lease});
+    },
     async claim(leaseSeconds) {
       if (!Number.isInteger(leaseSeconds) || leaseSeconds < 60 || leaseSeconds > 1800) throw new PdfRenderQueueAdapterError();
       if (preprint) return parseClaim(await rpc("claim_amuhon_preprint", {p_lease_seconds: leaseSeconds, p_limit: limit}));
@@ -231,6 +236,31 @@ export function createSupabasePdfRenderQueueAdapter(
         throw new PdfRenderQueueAdapterError();
       }
       await response.body?.cancel().catch(() => undefined);
+      if (preprint) {
+        const read = await fetchImpl(objectUrl(validConfig, input.key), {
+          headers: createSupabaseServiceHeaders(validConfig.credential, {}),
+          cache: "no-store", redirect: "error", signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
+        });
+        if (!read.ok || !read.body || read.headers.get("content-type")?.split(";")[0] !== input.contentType) {
+          await read.body?.cancel();
+          throw new PdfRenderQueueAdapterError();
+        }
+        const digest = createHash("sha256");
+        const reader = read.body.getReader();
+        let size = 0;
+        for (;;) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > input.bytes.byteLength) {
+            await reader.cancel();
+            throw new PdfRenderQueueAdapterError();
+          }
+          digest.update(value);
+        }
+        if (size !== input.bytes.byteLength ||
+            !digest.digest().equals(createHash("sha256").update(input.bytes).digest())) throw new PdfRenderQueueAdapterError();
+      }
     },
     async removeIfPresent(input) {
       // Validate the entire lease-scoped object key before issuing a delete.

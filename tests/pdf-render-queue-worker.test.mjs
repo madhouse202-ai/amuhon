@@ -541,3 +541,14 @@ test("staging queue verification SQL is read-only and reports only safe aggregat
   assert.doesNotMatch(sql, /^\s*(?:insert|update|delete|merge|create|alter|drop|truncate|grant|revoke|notify|call|do|begin|commit)\b/im);
   assert.doesNotMatch(sql, /select\s+(?:\*|[^;]*\b(?:email|phone|shipping_address|checkout_token|storage_path|object_key)\b)/i);
 });
+
+test("preprint verifies create-only object bytes before committing", async () => {
+  for (const corrupt of [false, true]) {
+    const adapter = createSupabasePdfRenderQueueAdapter({...envForAdapter(), AMUHON_PDF_QUEUE:"preprint-v1"},
+      async (_, init) => init.method === "POST" ? new Response(null) :
+        new Response(corrupt ? body.map(byte => byte ^ 1) : body, {headers:{"Content-Type":"application/pdf"}}));
+    const upload = adapter.putIfAbsent({key: orderId + "/" + leaseId + "/body.pdf", bytes:body, contentType:"application/pdf"});
+    if (corrupt) await assert.rejects(upload);
+    else await upload;
+  }
+});

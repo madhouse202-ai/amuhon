@@ -322,12 +322,21 @@ test("production-mode preprint accepts a server edition only with matching test 
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
     process.env[key] = value;
   }
+  const payload = { ...input, customer: undefined, sourceHashes: [sourceSha256], resumeSecret: "a".repeat(64) };
+  const changed = await invoke(async () => assert.fail(), {payload: {...payload, sourceHashes: ["b".repeat(64)]}});
+  assert.equal(changed.response.status, 409);
   const { response, calls } = await invoke(async () => Response.json({
     id: input.idempotencyKey, status: "draft", createdAt: "2026-12-21T00:00:00Z", created: true, uploadTokenAccepted: true,
-  }));
+  }), {payload});
   assert.equal(response.status, 201);
   const save = calls.find(c => c.url.endsWith("/rpc/prepare_amuhon_preprint"));
   assert.equal(JSON.parse(save.init.body).p_book_snapshot.works[0].sourceSha256, sourceSha256);
+  const {frozenWorkTexts} = await import("../lib/preprint-source.ts");
+  const {p_sources, p_book_snapshot, p_customer} = JSON.parse(save.init.body);
+  assert.deepEqual(p_customer, {});
+  assert.equal(frozenWorkTexts(p_book_snapshot, p_sources)[0].text, "検証用本文");
+  p_sources[0].gzip = "invalid";
+  assert.throws(() => frozenWorkTexts(p_book_snapshot, p_sources), /invalid_snapshot/);
   process.env.STRIPE_MODE = "live";
   assert.equal((await invoke(async () => assert.fail())).response.status, 503);
 });

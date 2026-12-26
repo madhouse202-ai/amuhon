@@ -2,6 +2,8 @@ begin;
 -- The order is the immutable edition. A lease owns a distinct pair of object keys.
 create table public.amuhon_preprint_jobs (
  order_id uuid primary key references public.amuhon_orders(id) on delete restrict,
+ sources jsonb not null check(jsonb_typeof(sources)='array' and octet_length(sources::text)<=4194304),
+ request_digest text not null check(request_digest ~ '^[0-9a-f]{64}$'),
  edition jsonb not null, renderer text not null default 'a6-v2-noto-2.003-r1',
  state text not null default 'queued' check(state in ('queued','rendering','failed','ready')),
  lease uuid, until_at timestamptz, attempts int not null default 0,
@@ -14,16 +16,33 @@ alter table public.amuhon_preprint_jobs enable row level security;
 revoke all on public.amuhon_preprint_jobs from public,anon,authenticated,service_role;
 
 create function public.prepare_amuhon_preprint(p_order_id uuid,p_idempotency_key uuid,p_customer jsonb,p_book_snapshot jsonb,
- p_declared_body_pdf_page_count integer,p_rate_limit_key_hash text,p_upload_token_hash text,p_draft_retention_days integer)
+ p_declared_body_pdf_page_count integer,p_rate_limit_key_hash text,p_upload_token_hash text,p_draft_retention_days integer,p_sources jsonb,p_request_digest text)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare r jsonb;
 begin
+ -- Same key and secret proof replay the same immutable edition, even after a lost response.
+ perform pg_advisory_xact_lock(hashtextextended(p_idempotency_key::text,0));
+ select jsonb_build_object('id',o.id,'status',o.status,'createdAt',o.created_at,'created',false,
+   'uploadTokenAccepted',o.upload_token_hash=p_upload_token_hash)
+ into r from public.amuhon_orders o join public.amuhon_preprint_jobs j on j.order_id=o.id
+ where o.idempotency_key=p_idempotency_key and j.request_digest=p_request_digest
+ and o.upload_token_hash=p_upload_token_hash and o.status in ('draft','preparing','ready_for_payment')
+ and o.draft_expires_at>now();
+ if found then return r; end if;
+ if exists(select from public.amuhon_orders where idempotency_key=p_idempotency_key)
+ then raise exception 'IDEMPOTENCY_KEY_REUSE_MISMATCH'; end if;
+ if p_customer is distinct from '{}'::jsonb or jsonb_array_length(p_sources) is distinct from jsonb_array_length(p_book_snapshot->'works')
+ or jsonb_array_length(p_sources) not between 1 and 100 or exists(
+   select from jsonb_array_elements(p_sources) with ordinality src(data,pos)
+   where data->>'sha256' is distinct from p_book_snapshot->'works'->(pos::int-1)->>'sourceSha256'
+   or coalesce(data->>'gzip','')='' or data->>'encoding' not in ('utf-8','shift_jis')
+ ) then raise exception 'SOURCE_INVALID'; end if;
  if public._amuhon_valid_body_pdf_page_count_v1(p_declared_body_pdf_page_count,p_book_snapshot) is not true
  or public._amuhon_book_works_rights_approved_v1(p_book_snapshot->'works',true) is not true then raise exception 'EDITION_INVALID'; end if;
  r:=public.create_amuhon_order_draft_with_upload_token(p_order_id,p_idempotency_key,p_customer,p_book_snapshot,
  p_declared_body_pdf_page_count,p_rate_limit_key_hash,p_upload_token_hash,p_draft_retention_days);
  if (r->>'created')::boolean then
-   insert into public.amuhon_preprint_jobs(order_id,edition) values(p_order_id,p_book_snapshot);
+   insert into public.amuhon_preprint_jobs(order_id,edition,sources,request_digest) values(p_order_id,p_book_snapshot,p_sources,p_request_digest);
  elsif not exists(select from public.amuhon_preprint_jobs where order_id=(r->>'id')::uuid and edition=p_book_snapshot)
  then raise exception 'EDITION_CONFLICT'; end if;
  return r;
@@ -74,13 +93,13 @@ begin
  or public._amuhon_valid_body_pdf_page_count_v1(p_body_pdf_page_count,j.edition) is not true
  or p_body_object_key is distinct from prefix||'body.pdf' or p_cover_object_key is distinct from prefix||'cover.png'
  or coalesce(p_body_pdf_sha256,'') !~ '^[a-f0-9]{64}$' or coalesce(p_cover_png_sha256,'') !~ '^[a-f0-9]{64}$'
- or coalesce(p_body_pdf_size_bytes,0)<1 or coalesce(p_cover_png_size_bytes,0)<1 then raise exception 'INVALID_RENDER'; end if;
+ or coalesce(p_body_pdf_size_bytes,0) not between 1 and 40000000 or coalesce(p_cover_png_size_bytes,0) not between 1 and 40000000 then raise exception 'INVALID_RENDER'; end if;
  if public._amuhon_book_works_rights_approved_v1(j.edition->'works',true) is not true then
  perform public.fail_amuhon_preprint(p_order_id,p_lease_id,'rights_ineligible');
  return jsonb_build_object('state','rights_ineligible'); end if;
  update public.amuhon_preprint_jobs set state='ready',committed_lease=lease,lease=null,until_at=null,
  body_hash=p_body_pdf_sha256,cover_hash=p_cover_png_sha256 where order_id=p_order_id;
- update public.amuhon_orders set status='preparing',body_pdf_page_count=p_body_pdf_page_count,
+ update public.amuhon_orders set body_pdf_page_count=p_body_pdf_page_count,
  body_pdf_storage_path=p_body_object_key,cover_png_storage_path=p_cover_object_key,
  body_pdf_sha256=p_body_pdf_sha256,cover_png_sha256=p_cover_png_sha256,body_pdf_size_bytes=p_body_pdf_size_bytes,
  cover_png_size_bytes=p_cover_png_size_bytes,files_validated_at=now() where id=p_order_id;
@@ -89,11 +108,14 @@ end $$;
 
 create function public.amuhon_preprint_status(p_order_id uuid,p_upload_token_hash text)
 returns jsonb language sql stable security definer set search_path='' as $$
- select jsonb_build_object('state',case when o.status='draft' and o.draft_expires_at<=now() then 'expired'
+ select jsonb_build_object('state',case when o.status in ('cancelled','failed') or (o.status<>'paid' and o.draft_expires_at<=now()) then 'expired'
  when o.book_snapshot is distinct from j.edition or (j.state='ready' and
- (o.body_pdf_sha256 is distinct from j.body_hash or o.cover_png_sha256 is distinct from j.cover_hash
+ (o.files_validated_at is null or o.body_pdf_page_count is distinct from o.declared_body_pdf_page_count
+ or public._amuhon_valid_body_pdf_page_count_v1(o.body_pdf_page_count,j.edition) is not true
+ or public._amuhon_order_price_for_version_v1(o.body_pdf_page_count,o.pricing_version) is null
+ or o.body_pdf_sha256 is distinct from j.body_hash or o.cover_png_sha256 is distinct from j.cover_hash
  or o.body_pdf_storage_path is distinct from o.id::text||'/'||j.committed_lease::text||'/body.pdf'
- or o.cover_png_storage_path is distinct from o.id::text||'/'||j.committed_lease::text||'/cover.png')) then 'failed' else j.state end)
+ or o.cover_png_storage_path is distinct from o.id::text||'/'||j.committed_lease::text||'/cover.png')) then 'failed' else j.state end,'deliveryConfirmed',o.customer <> '{}'::jsonb,'digest',j.request_digest)
  from public.amuhon_preprint_jobs j join public.amuhon_orders o on j.order_id=o.id
  where o.id=p_order_id and o.upload_token_hash=p_upload_token_hash;
 $$;
@@ -111,7 +133,7 @@ do $$
 declare f regprocedure;
 begin
  foreach f in array array[
- 'public.prepare_amuhon_preprint(uuid,uuid,jsonb,jsonb,integer,text,text,integer)'::regprocedure,
+ 'public.prepare_amuhon_preprint(uuid,uuid,jsonb,jsonb,integer,text,text,integer,jsonb,text)'::regprocedure,
  'public.claim_amuhon_preprint(integer,integer)'::regprocedure,
  'public.fail_amuhon_preprint(uuid,uuid,text)'::regprocedure,
  'public.complete_amuhon_preprint(uuid,uuid,text,text,integer,text,text,integer,integer)'::regprocedure,

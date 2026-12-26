@@ -1,0 +1,36 @@
+// Disposable DB only. No credentials, network, volumes or remote image pulls.
+import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+const directory = "supabase/migrations/";
+function sql(prefix, start = "", stop = "") {
+  const files = readdirSync(directory).filter(file => file.startsWith(prefix));
+  if (files.length !== 1) throw Error(prefix);
+  const src = readFileSync(directory + files[0], "utf8");
+  const a = src.indexOf(start);
+  const b = stop ? src.indexOf(stop, a) : src.length;
+  if (a < 0 || b <= a) throw Error(prefix);
+  return src.slice(a, b);
+}
+const fixture = [
+  "create role anon; create role authenticated; create role service_role;",
+  sql("20261017000100","","-- The bucket is private"), sql("20261020000100"),
+  sql("20261213025352","alter table public.amuhon_orders","-- Patch only"),
+  sql("20261129000200","create or replace function public._amuhon_valid_body_pdf_page_count_v1","to service_role;")+"to service_role;",
+  `alter table amuhon_orders add column body_pdf_size_bytes integer, add column cover_png_size_bytes integer,
+    add column stripe_checkout_attempt_id uuid, add column stripe_checkout_session_id text,
+    add column stripe_checkout_livemode boolean, add column printer_submission_status text default 'not_submitted',
+    add column printer_order_number text, add column printer_submitted_at timestamptz;
+   create table amuhon_order_pdf_render_jobs(order_id uuid primary key, state text default 'queued');
+   create function _amuhon_book_works_rights_approved_v1(jsonb,boolean) returns boolean language sql as
+   $$select $1->0->>'id'='1' and current_setting('test.stopped',true) is distinct from 'yes'$$;`,
+  sql("20261129000200","create or replace function public._amuhon_order_print_assets_ready_v1","create or replace function public.claim_amuhon_order_paid_notification"),
+  sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
+  sql("20261221000400"), sql("20261221000500"), sql("20261226000100"),
+  "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
+  readFileSync("tests/preprint-isolated.sql","utf8"),
+];
+const run = spawnSync("docker",["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
+  'export PGDATA=/tmp/pg; initdb -A trust --no-locale -E UTF8 >/dev/null; pg_ctl -o "-k /tmp -h localhost" -l /tmp/db.log -w start >/dev/null; psql -h /tmp -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse'],
+  {input:fixture.join("\n"),stdio:["pipe","inherit","inherit"]});
+if (run.status !== 0) process.exit(1);
+console.log("PASS preprint PG17");

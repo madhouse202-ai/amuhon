@@ -321,6 +321,7 @@ function inspectRenderedLatinWordSpacing(root: ParentNode = document): {
 ========================================================= */
 
 type WorkText = {
+  sourceSha256?: string;
   id: string;
   title: string;
   author: string;
@@ -965,7 +966,7 @@ export default function FinalPage() {
         const abortRequest = () => requestController.abort();
         controller.signal.addEventListener("abort", abortRequest, { once: true });
         let response: Response;
-        let result: { error?: string; text?: unknown };
+        let result: { error?: string; text?: unknown; sourceSha256?: string };
         try {
           response = await fetch(
             `/api/aozora?url=${encodeURIComponent(work.xhtmlUrl)}${ENABLE_RUBY ? "&ruby=1" : ""}`,
@@ -994,6 +995,7 @@ export default function FinalPage() {
           title: work.title,
           author: work.author,
           text: result.text,
+          sourceSha256: result.sourceSha256,
         });
       } catch (workError) {
         if (controller.signal.aborted) return;
@@ -1205,6 +1207,7 @@ export default function FinalPage() {
     if (!canPrint || !data || !submissionPageCountValid) return;
     sessionStorage.setItem(COVER_PAGE_COUNT_SESSION_KEY, JSON.stringify({
       bodyPdfPageCount: submissionPageCount,
+      sourceHashes: works.map(work => work.sourceSha256),
       worksKey: bookLayoutKey(data),
     }));
     if (process.env.NODE_ENV === "development") {

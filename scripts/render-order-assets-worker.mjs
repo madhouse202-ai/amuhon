@@ -13,6 +13,7 @@ import { LOCAL_FINAL_PDF_NOTO_INSPECTION_KINDS } from "../lib/local-final-pdf.ts
 import { resolveFinalPdfRendererConfig } from "../lib/final-pdf-renderer-config.ts";
 import { createPdfRenderQueueWorker, PDF_RENDER_LEASE_SECONDS } from "../lib/pdf-render-queue-worker.ts";
 import { createSupabasePdfRenderQueueAdapter } from "../lib/pdf-render-queue-supabase.ts";
+import { frozenWorkTexts } from "../lib/preprint-source.ts";
 import { isAozoraSaleCandidate, sameAozoraRightsFacts } from "../lib/aozora-commercial-rights.ts";
 import { parseAozoraCommercialRightsSnapshot } from "../lib/aozora-commercial-rights-schema.ts";
 import { getCurrentAozoraRightsPolicyBinding } from "../lib/aozora-rights-policy.ts";
@@ -360,7 +361,13 @@ async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
       complete: (input) => adapter.complete(input),
     },
     storage: adapter,
-    loadWorkTexts: (book) => loadAozoraWorks(renderOrigin, book),
+    loadWorkTexts: async (book) => {
+      if (process.env.AMUHON_PDF_QUEUE !== "preprint-v1" || process.argv[2] !== "--run-queue-once") {
+        return loadAozoraWorks(renderOrigin, book);
+      }
+      const sources = await adapter.readSources(claimedJob.orderId, claimedJob.leaseId);
+      return frozenWorkTexts(book, sources);
+    },
     render: async ({ book, works, expectedPageCount }) => {
       let transientCode = null;
       let renderFailureCode = null;

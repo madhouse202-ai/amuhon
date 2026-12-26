@@ -402,7 +402,8 @@ async function fetchEditionWithBytes(work: AozoraRightsCatalogWork, fetcher: typ
 }
 
 /** Resolves IDs through the fixed Aozora catalog and hashes the exact XHTML bytes used by /final. */
-export async function resolveAozoraWorkEditionsWithCatalog(ids: string[], fetcher: typeof fetch = fetch, forceRefreshCatalog = false): Promise<{
+export async function resolveAozoraWorkEditionsWithCatalog(ids: string[], fetcher: typeof fetch = fetch, forceRefreshCatalog = false,
+  capture?: (bytes: Uint8Array, contentType: string, index: number) => void): Promise<{
   catalogFetchedAt: string;
   catalogSha256: string;
   works: VerifiedAozoraWork[];
@@ -419,8 +420,11 @@ export async function resolveAozoraWorkEditionsWithCatalog(ids: string[], fetche
   const verified: VerifiedAozoraWork[] = [];
   // Keep upstream requests bounded while retaining the requested book order.
   for (let offset = 0; offset < selected.length; offset += 4) {
-    const group = await Promise.all(selected.slice(offset, offset + 4).map(async (work) =>
-      (await fetchEditionWithBytes(work, fetcher)).work));
+    const group = await Promise.all(selected.slice(offset, offset + 4).map(async (work, index) => {
+      const edition = await fetchEditionWithBytes(work, fetcher);
+      capture?.(edition.bytes, edition.contentType, offset + index);
+      return edition.work;
+    }));
     verified.push(...group);
   }
   return { catalogFetchedAt: catalog.fetchedAt, catalogSha256: catalog.sha256, works: verified };

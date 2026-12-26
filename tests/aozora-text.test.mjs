@@ -392,12 +392,13 @@ test("body page estimates and final pages use the same annotation-aware count", 
 
 test("Aozora HTML gaiji alt is preserved before generic tag stripping and API estimates share layout", async () => {
   const route = await readFile(new URL("../app/api/aozora/route.ts", import.meta.url), "utf8");
-  const gaijiReplacement = route.indexOf("text = replaceAozoraGaijiImages(text, decodeHtml)");
-  assert.ok(gaijiReplacement < route.indexOf("if (includeRuby)"), "gaiji images must be replaced before ruby extraction strips nested img tags");
-  assert.ok(gaijiReplacement < route.indexOf("text = stripTags(text)"));
+  const parser = await readFile(new URL("../lib/aozora-body.ts", import.meta.url), "utf8");
+  const gaijiReplacement = parser.indexOf("text = replaceAozoraGaijiImages(text, decodeHtml)");
+  assert.ok(gaijiReplacement >= 0 && gaijiReplacement < parser.indexOf("if (includeRuby)"), "gaiji images must be replaced before ruby extraction strips nested img tags");
+  assert.ok(gaijiReplacement >= 0 && gaijiReplacement < parser.indexOf("text = stripTags(text)"));
   assert.match(route, /estimateBodyPageCount\(text\)/u);
-  assert.match(route, /const protectedText = text\.replace/u);
-  assert.match(route, /AOZORA_NOTE_/u);
+  assert.match(parser, /const protectedText = text\.replace/u);
+  assert.match(parser, /AOZORA_NOTE_/u);
 });
 
 test("official water radical + 散 resolves only an exact dictionary description", () => {
