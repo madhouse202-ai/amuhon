@@ -11,6 +11,8 @@ function sql(prefix, start = "", stop = "") {
   if (a < 0 || b <= a) throw Error(prefix);
   return src.slice(a, b);
 }
+const payments = process.argv[2] === "--payment-review";
+const review = payments ? await import("../scripts/preprint-payment-review.mjs") : null;
 function retentionFixture() {
   const report = readFileSync("supabase/diagnostics/preprint_retention.sql","utf8");
   const query = report.slice(report.indexOf("with facts as"),report.lastIndexOf("rollback;"));
@@ -20,10 +22,12 @@ function retentionFixture() {
     sql("20261118000200","create table if not exists public.amuhon_order_fulfillment_events","create index"),
     sql("20261020000300","create table if not exists public.amuhon_order_temp_upload_attempts","create index"),
     sql("20261021000100","create table if not exists public.amuhon_order_validation_jobs","create index"),
-    "create temp view retention_report as " + query,
+    payments ? "" : "create temp view retention_report as " + query,
     // Run the actual script with synthetic fixtures and assert within the same read-only snapshot.
-    readFileSync("tests/preprint-retention.sql","utf8").replace("-- REPORT HERE", () =>
-      report.replace("rollback;", "")),
+    payments ? readFileSync("tests/preprint-retention.sql","utf8").split("\\o /dev/null")[0] +
+      "\n\\pset format unaligned\n\\pset tuples_only on\n" + review.paymentReviewSql() :
+      readFileSync("tests/preprint-retention.sql","utf8").replace("-- REPORT HERE", () =>
+        report.replace("rollback;", "")),
   ].join("\n");
 }
 const fixture = [
@@ -42,11 +46,22 @@ const fixture = [
   sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
   sql("20261221000400"), sql("20261221000500"), sql("20261226000100"), sql("20261226000200"),
   "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
-  process.argv[2] === "--retention" ? retentionFixture() :
+  payments || process.argv[2] === "--retention" ? retentionFixture() :
     readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
 ];
 const run = spawnSync("docker",["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
   'export PGDATA=/tmp/pg; initdb -A trust --no-locale -E UTF8 >/dev/null; pg_ctl -o "-k /tmp -h localhost" -l /tmp/db.log -w start >/dev/null; psql -h /tmp -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse'],
-  {input:fixture.join("\n"),stdio:["pipe","inherit","inherit"]});
+  {input:fixture.join("\n"),stdio:["pipe",payments?"pipe":"inherit","inherit"]});
 if (run.status !== 0) process.exit(1);
+if (payments) {
+  const rows=run.stdout.toString().trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const result=await review.reviewPayments({
+    readSnapshot:async()=>rows, account:"acct_fixture",
+    transport:async url=>Response.json(url.endsWith("/account")?{id:"acct_fixture"}:{object:"list",data:[],has_more:false}),
+  });
+  if (result.length!==19 || result.some(r=>r.削除判定!=="保留") ||
+      !result.some(r=>r.Session参照数===2 && r.入金兆候 && r.保留理由.includes("SESSION_MISSING")
+        && r.試行明細.length===2 && r.試行明細.some(s=>s.参照==="その他" && s.Webhook==="記録あり")))
+    throw Error("PAYMENT_REPORT_INVALID");
+}
 console.log("PASS preprint PG17");
