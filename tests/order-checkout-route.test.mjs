@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import JSZip from "jszip";
 import { POST as checkoutPost } from "../app/api/orders/[id]/checkout/route.ts";
@@ -735,6 +736,141 @@ test("status endpoint requires the order capability and returns only payment-saf
     assert.equal("customer" in result, false);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+function preprintCheckout(t, options={}) {
+  setTestEnv();
+  const account="acct_fixture";
+  Object.assign(process.env,{AMUHON_PREPRINT:"1",NEXT_PUBLIC_AMUHON_PREPRINT:"1",
+    AMUHON_PRIVATE_DEMO:"0",STRIPE_CHECKOUT_ACCOUNT_ID:account});
+  const attemptId="35232975-19ff-4d57-81a5-129244168af3";
+  const digest="d".repeat(64);
+  const start=Date.now()-(options.age??1000);
+  const expiresAtEpoch=Math.floor(start/1000)+3600;
+  const base={orderId:ORDER_ID,attemptId,attemptStartedAt:new Date(start).toISOString(),
+    pageCount:24,amountYen:1480,pricingVersion:"20261213-v1",currency:"JPY",livemode:false,
+    requestVersion:3,editionDigest:digest,expiresAtEpoch};
+  const session=validSessionResponse(attemptId,expiresAtEpoch,{amount_total:1480,
+    payment_status:"unpaid",payment_intent:options.noIntent?null:"pi_fixture",
+    metadata:{order_id:ORDER_ID,checkout_attempt_id:attemptId,edition_digest:digest,pricing_version:base.pricingVersion}});
+  const state={posts:[],records:[],claims:[],begins:[],reads:0,unexpected:[],stored:false,busy:false};
+  t.mock.method(globalThis,"fetch",async(input,init)=>{
+    const url=String(input);
+    if(url.startsWith("https://mock-project.supabase.co/rest/v1/rpc/")){
+      const args=JSON.parse(init.body);
+      switch(url.split("/").at(-1)){
+        case "amuhon_preprint_status":return Response.json({state:options.proof??"ready",deliveryConfirmed:true,digest});
+        case "check_amuhon_order_commercial_rights_v1":return Response.json({approved:!options.stopped});
+        case "get_amuhon_order_rights_snapshot_v1":return Response.json({works:[LEGACY_ORDER_WORK]});
+        case "get_amuhon_stripe_checkout_allowed_hosts_v1":return Response.json({hosts:["checkout.stripe.com"]});
+        case "begin_amuhon_order_checkout_v3":
+          state.begins.push(args);
+          if(options.unauthorized) return Response.json({message:"ORDER_NOT_AUTHORIZED"},{status:403});
+          if(options.legacy) return Response.json({message:"CHECKOUT_HISTORY_UNKNOWN"},{status:400});
+          if(options.paid) return Response.json({state:"paid"});
+          return Response.json(state.stored?{...base,state:"session_available",sessionId:session.id,checkoutUrl:session.url}:
+            {...base,state:"reserved",...options.begin});
+        case "get_amuhon_order_payment_reconciliation_v1":
+          return Response.json({...base,status:"ready_for_payment",priceConsistent:true,filesVerified:true,
+            sessionId:session.id,sessionExpiresAtEpoch:expiresAtEpoch});
+        case "begin_amuhon_order_checkout_v2":
+          if(!options.legacy) state.unexpected.push("downgrade");
+          return Response.json({...base,state:"session_available",sessionId:session.id,checkoutUrl:session.url});
+        case "claim_amuhon_checkout_dispatch": {
+          state.claims.push(args);
+          if(state.busy) return Response.json({state:"busy"});
+          state.busy=true;
+          return Response.json({...base,state:"create_session",generation:state.claims.length,
+            dispatchUntil:new Date(Date.now()+60000).toISOString(),
+            idempotencyKey:`amuhon-order-test-${ORDER_ID}-${attemptId}`,...options.grant});
+        }
+        case "record_amuhon_order_checkout_session_v3":
+          state.records.push(args);
+          if(options.failRecord && state.records.length===1) throw Error("mock offline");
+          state.stored=true;
+          if(options.lostCommit) throw Error("mock lost acknowledgement");
+          return Response.json({state:"recorded",sessionId:session.id,checkoutUrl:session.url,livemode:false});
+      }
+    }
+    if(url==="https://api.stripe.com/v1/account" && init.method==="GET")
+      return Response.json({object:"account",id:options.account??account});
+    if(url==="https://api.stripe.com/v1/checkout/sessions" && init.method==="POST"){
+      state.posts.push({key:init.headers["Idempotency-Key"],body:init.body.toString()});
+      if(options.lost && state.posts.length===1) throw Error("mock lost response");
+      return Response.json({...session,...options.response});
+    }
+    if(url==="https://api.stripe.com/v1/checkout/sessions/"+session.id && init.method==="GET"){
+      state.reads++;
+      return Response.json({...session,...options.current});
+    }
+    state.unexpected.push("unexpected call");
+    throw Error("unexpected mock request");
+  });
+  t.after(()=>assert.deepEqual(state.unexpected,[]));
+  return {...{attemptId,account,digest},state,send:(opts)=>checkoutPost(request(opts),{params:Promise.resolve({id:ORDER_ID})})};
+}
+
+test("preprint reserves, claims and records the same edition and intent, reload reuses it",async t=>{
+  const {state,send,account,attemptId,digest}=preprintCheckout(t);
+  assert.equal((await send()).status,200);
+  assert.equal((await send()).status,200);
+  assert.equal(state.posts.length,1);
+  assert.equal(state.reads,1);
+  const [{body,key}]=state.posts;
+  assert.equal(key,`amuhon-order-test-${ORDER_ID}-${attemptId}`);
+  assert.equal(state.begins[0].p_account_id,account);
+  assert.equal(state.claims[0].p_params_hash,createHash("sha256").update(body).digest("hex"));
+  assert.equal(state.claims[0].p_checkout_attempt_id,attemptId);
+  const params=new URLSearchParams(body);
+  for(const prefix of ["metadata","payment_intent_data[metadata]"]){
+    assert.equal(params.get(prefix+"[edition_digest]"),digest);
+    assert.equal(params.get(prefix+"[checkout_attempt_id]"),attemptId);
+  }
+  assert.equal(state.records[0].p_intent_id,"pi_fixture");
+  assert.equal(state.records[0].p_session_id,"cs_test_abc123");
+  assert.equal(state.records[0].p_account_id,account);
+});
+test("preprint concurrent requests send once",async t=>{
+  const {state,send}=preprintCheckout(t);
+  assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status).sort(),[200,409]);
+  assert.equal(state.posts.length,1);
+});
+for(const scenario of ["lost","failRecord","lostCommit"]){
+  test("preprint safely recovers "+scenario,async t=>{
+    const {state,send}=preprintCheckout(t,{[scenario]:true,noIntent:true});
+    assert.equal((await send()).status,scenario==="lost"?502:503);
+    state.busy=false; // mock lease elapsed
+    assert.equal((await send()).status,200);
+    assert.equal(state.posts.length,scenario==="lostCommit"?1:2);
+    assert.deepEqual(state.posts[0],state.posts.at(-1));
+    assert.equal(state.reads,1);
+    assert.equal(state.records.at(-1).p_intent_id,null);
+  });
+}
+test("preprint never redirects to a cached open response after payment",async t=>{
+  const {state,send}=preprintCheckout(t,{lost:true,current:{payment_status:"paid",status:"complete"}});
+  assert.equal((await send()).status,502);
+  state.busy=false;
+  assert.notEqual((await send()).status,200);
+  assert.equal(state.records.length,0);
+});
+test("preprint existing legacy session can reopen without dispatch",async t=>{
+  const {state,send}=preprintCheckout(t,{legacy:true});
+  assert.equal((await send()).status,200);
+  assert.equal(state.posts.length+state.claims.length,0);
+});
+for(const [label,opts] of Object.entries({
+  paid:{paid:true},blocked:{stopped:true},unverified:{proof:"failed"},wrongOwner:{unauthorized:true},
+  wrongAccount:{account:"acct_wrong"},expired:{age:86400000},late:{age:1800000},
+  edition:{begin:{editionDigest:"e".repeat(64)}},price:{begin:{pricingVersion:"legacy-v1"}},
+  changedGrant:{grant:{pageCount:500}},changedKey:{grant:{idempotencyKey:"wrong"}},
+  expiredGrant:{grant:{dispatchUntil:new Date(0).toISOString()}},review:{grant:{state:"review_required"}},
+})){
+  test("preprint refuses before Stripe creation: "+label,async t=>{
+    const {send,state}=preprintCheckout(t,opts);
+    assert.ok((await send()).status>=400);
+    assert.equal(state.posts.length+state.records.length,0);
+  });
+}
 
 test("test-only environment is restored", () => {
   for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
