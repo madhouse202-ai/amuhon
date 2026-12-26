@@ -25,9 +25,9 @@ const fixture = [
    $$select $1->0->>'id'='1' and current_setting('test.stopped',true) is distinct from 'yes'$$;`,
   sql("20261129000200","create or replace function public._amuhon_order_print_assets_ready_v1","create or replace function public.claim_amuhon_order_paid_notification"),
   sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
-  sql("20261221000400"), sql("20261221000500"), sql("20261226000100"),
+  sql("20261221000400"), sql("20261221000500"), sql("20261226000100"), sql("20261226000200"),
   "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
-  readFileSync("tests/preprint-isolated.sql","utf8"),
+  readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
 ];
 const run = spawnSync("docker",["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
   'export PGDATA=/tmp/pg; initdb -A trust --no-locale -E UTF8 >/dev/null; pg_ctl -o "-k /tmp -h localhost" -l /tmp/db.log -w start >/dev/null; psql -h /tmp -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse'],

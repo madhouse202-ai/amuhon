@@ -62,6 +62,7 @@ export interface PdfRenderQueueStorage {
 }
 
 export type PdfRenderQueueDependencies = {
+  preprint?: boolean;
   rpc: PdfRenderQueueRpc;
   storage: PdfRenderQueueStorage;
   loadWorkTexts(book: BookData): Promise<FinalPreviewWorkText[]>;
@@ -107,7 +108,7 @@ export function createPdfRenderQueueWorker(dependencies: PdfRenderQueueDependenc
       const recorded = await dependencies.rpc.fail(job.orderId, job.leaseId, code);
       if (!recorded) return { status: "lease_lost" };
       return code === "invalid_snapshot" || code === "invalid_render" || code === "page_count_mismatch" ||
-          job.attemptCount >= PDF_RENDER_MAX_ATTEMPTS
+          job.attemptCount >= (dependencies.preprint ? 3 : PDF_RENDER_MAX_ATTEMPTS)
         ? { status: "terminal_failure", errorCode: code }
         : { status: "retry_queued", errorCode: code };
     } catch {

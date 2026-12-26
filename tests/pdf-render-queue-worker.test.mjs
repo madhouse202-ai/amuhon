@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -175,6 +176,26 @@ test("a failed cover upload leaves the existing order assets uncommitted", async
   ]);
   assert.equal(calls.failures[0][2], "storage_unavailable");
   assert.equal(calls.commits.length, 0);
+});
+
+test("dedicated preprint command cannot fall back to the paid queue", () => {
+  const result = spawnSync(process.execPath, ["--experimental-strip-types",
+    "scripts/render-order-assets-worker.mjs","--run-preprint-once"],
+    { encoding:"utf8", env:{...process.env, AMUHON_PDF_QUEUE:""} });
+  assert.equal(result.status,1);
+  assert.match(result.stdout,/QUEUE_WORKER_NOT_ENABLED/);
+});
+
+test("preprint stops at three attempts without changing paid retries", async () => {
+  for (const [preprint,attemptCount,status] of [
+    [true,2,"retry_queued"],[true,3,"terminal_failure"],[false,3,"retry_queued"],
+  ]) {
+    const {deps,calls}=makeDeps({preprint,render:async()=>{throw new Error("processing_timeout");}});
+    deps.rpc.claim=async()=>({...claimed,attemptCount});
+    assert.deepEqual(await createPdfRenderQueueWorker(deps).runOnce(),{status,errorCode:"processing_timeout"});
+    assert.equal(calls.failures.length,1);
+    assert.equal(calls.commits.length,0);
+  }
 });
 
 test("the fifth transient failure is terminal and is not reported as requeued", async () => {

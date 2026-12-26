@@ -354,7 +354,10 @@ async function loadAozoraWorks(renderOrigin, book) {
 }
 
 async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
+  const preprint = process.env.AMUHON_PDF_QUEUE === "preprint-v1" &&
+    ["--run-queue-once", "--run-preprint-once"].includes(process.argv[2]);
   const queue = createPdfRenderQueueWorker({
+    preprint,
     rpc: {
       claim: async () => claimedJob,
       fail: (orderId, leaseId, errorCode) => adapter.fail(orderId, leaseId, errorCode),
@@ -362,7 +365,7 @@ async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
     },
     storage: adapter,
     loadWorkTexts: async (book) => {
-      if (process.env.AMUHON_PDF_QUEUE !== "preprint-v1" || process.argv[2] !== "--run-queue-once") {
+      if (!preprint) {
         return loadAozoraWorks(renderOrigin, book);
       }
       const sources = await adapter.readSources(claimedJob.orderId, claimedJob.leaseId);
@@ -414,7 +417,11 @@ async function runQueueOnce(renderOrigin, fontBytes, adapter, claimedJob) {
 
 async function main() {
   const selfTest = process.argv.length === 3 && process.argv[2] === "--self-test";
-  const queueMode = process.argv.length === 3 && process.argv[2] === "--run-queue-once";
+  const dedicated = process.argv.length === 3 && process.argv[2] === "--run-preprint-once";
+  if (dedicated && process.env.AMUHON_PDF_QUEUE !== "preprint-v1") {
+    throw new Error("queue_worker_not_enabled");
+  }
+  const queueMode = dedicated || (process.argv.length === 3 && process.argv[2] === "--run-queue-once");
   const privateStagingOrderId = process.argv.length === 4 && process.argv[2] === "--run-private-staging-order"
     ? process.argv[3]
     : null;

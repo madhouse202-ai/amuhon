@@ -110,6 +110,22 @@ test("only the dedicated preprint job is requested under a staging wake lease",a
   });
   assert.equal(await wakePreprint(req,getSupabaseServerConfig(),id,"fixture"),true);
   assert.equal(calls.length,3);
+  const warnings=[];
+  t.mock.method(console,"warn",(...args)=>warnings.push(args));
+  for (const failure of ["throttled","transport","run"]) {
+    const targets=[];
+    const mock=t.mock.method(globalThis,"fetch",async url=>{
+      targets.push(new URL(url).hostname);
+      if(url.endsWith("/request_amuhon_preprint_wake")) return Response.json(failure!=="throttled");
+      if(failure==="transport") throw new Error("sensitive detail");
+      if(url.includes("sts.googleapis.com")) return Response.json({access_token:"fixture"});
+      return new Response("sensitive detail",{status:503});
+    });
+    assert.equal(await wakePreprint(req,getSupabaseServerConfig(),id,"fixture"),false);
+    assert.equal(targets.length,{throttled:1,transport:2,run:3}[failure]);
+    mock.mock.restore();
+  }
+  assert.deepEqual(warnings,[["PREPRINT_WAKE_TRANSPORT_FAILED"],["PREPRINT_WAKE_RUN_FAILED",503]]);
   process.env.VERCEL_ENV="production";
   assert.equal(await wakePreprint(req,getSupabaseServerConfig(),id,"fixture"),false);
   assert.equal(calls.length,3);

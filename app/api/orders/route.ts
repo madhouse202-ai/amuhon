@@ -1,4 +1,6 @@
 import { freezeEdition } from "../../../lib/preprint-source.ts";
+import { after } from "next/server.js";
+import { wakePreprint } from "../../../lib/preprint-wake.ts";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 import { validateOrderCustomer, type OrderBookSnapshot, type OrderDraftRequest } from "../../../lib/order.ts";
@@ -313,6 +315,17 @@ export async function POST(request: Request) {
       priceStatus: "pending",
     }, { status: result.created === false ? 200 : 201, headers: { "Cache-Control": "no-store" } });
     response.headers.append("Set-Cookie", serializeOrderUploadCookie(result.id, uploadToken, retentionDays * 24 * 60 * 60));
+    if (preprint && result.created === true && process.env.VERCEL_ENV === "preview") {
+      const id = result.id;
+      // The RPC already committed. Dispatch errors must never turn this into a failed order.
+      try {
+        after(async () => {
+          await wakePreprint(request, rightsConfig, id, args.p_upload_token_hash);
+        });
+      } catch {
+        console.warn("PREPRINT_WAKE_SCHEDULE_FAILED");
+      }
+    }
     return response;
   } catch {
     return errorResponse("注文保存サービスに接続できませんでした。入力内容は保存されていません。時間をおいて再試行してください。", 502);
