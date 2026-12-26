@@ -30,10 +30,22 @@ function retentionFixture() {
         report.replace("rollback;", "")),
   ].join("\n");
 }
+const attempts=process.argv[2]==="--checkout-attempts";
+function checkoutFixture() {
+  return [
+    sql("20261103000100","alter table public.amuhon_orders","do $$"),
+    sql("20261103000100","create table if not exists public.amuhon_stripe_webhook_events","alter table public.amuhon_stripe_webhook_events"),
+    "alter table amuhon_stripe_webhook_events add column livemode boolean; create table amuhon_order_paid_notifications(order_id uuid);",
+    sql("20261115000100","","create or replace function public.get_amuhon_stripe_checkout_allowed_hosts_v1"),
+    sql("20261129000200","create or replace function public.claim_amuhon_order_paid_notification_v1","notify pgrst"),
+    sql("20261111000100","create or replace function public.apply_amuhon_stripe_checkout_paid_v2","revoke all on function public.apply_amuhon_stripe_checkout_paid("),
+    sql("20261117000100"),sql("20261213025352"),
+  ];
+}
 const fixture = [
   "create role anon; create role authenticated; create role service_role;",
   sql("20261017000100","","-- The bucket is private"), sql("20261020000100"),
-  sql("20261213025352","alter table public.amuhon_orders","-- Patch only"),
+  ...(attempts?[]:[sql("20261213025352","alter table public.amuhon_orders","-- Patch only")]),
   sql("20261129000200","create or replace function public._amuhon_valid_body_pdf_page_count_v1","to service_role;")+"to service_role;",
   `alter table amuhon_orders add column body_pdf_size_bytes integer, add column cover_png_size_bytes integer,
     add column stripe_checkout_attempt_id uuid, add column stripe_checkout_session_id text,
@@ -44,8 +56,10 @@ const fixture = [
    $$select $1->0->>'id'='1' and current_setting('test.stopped',true) is distinct from 'yes'$$;`,
   sql("20261129000200","create or replace function public._amuhon_order_print_assets_ready_v1","create or replace function public.claim_amuhon_order_paid_notification"),
   sql("20261118000200","create or replace function public.get_amuhon_admin_order_asset","grant execute on function public.get_amuhon_admin_order_asset")+"grant execute on function public.get_amuhon_admin_order_asset(uuid,text) to service_role;",
+  ...(attempts?checkoutFixture():[]),
   sql("20261221000400"), sql("20261221000500"), sql("20261226000100"), sql("20261226000200"),
   "create trigger enqueue_paid after update of status on amuhon_orders for each row execute function enqueue_amuhon_order_pdf_render_after_paid();",
+  attempts ? readFileSync("tests/checkout-attempts.sql","utf8").replace("-- APPLY HISTORY",()=>sql("20261226000300")) :
   payments || process.argv[2] === "--retention" ? retentionFixture() :
     readFileSync(process.argv[2] === "--recovery" ? "tests/preprint-recovery.sql" : "tests/preprint-isolated.sql","utf8"),
 ];
