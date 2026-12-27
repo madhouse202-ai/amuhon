@@ -15,7 +15,7 @@ import {createSignedAdminAssetDownload,ADMIN_ASSET_BUCKET as bucket} from "../li
 
 const sha=value=>createHash("sha256").update(value).digest("hex");
 const literal=v=>v===null?"null":"'"+(typeof v==="object"?JSON.stringify(v):String(v)).replaceAll("'","''")+"'";
-const live=process.argv[2]==="--phase3-live", mode=live?"live":"test";
+const live=process.argv[2].endsWith("-live"), mode=live?"live":"test";
 const ref="abcdefghijklmnopqrst";
 const origin=live?"https://amuhon.jp":"https://example.test",db=live?"https://"+ref+".supabase.co":"https://local.invalid";
 const account="acct_fixture"+mode;
@@ -223,6 +223,21 @@ export async function integration(dockerArgs,fixture){
     assert.notEqual((await start()).checkoutUrl,first.checkoutUrl);
     assert.equal(posts,2);
     assert.equal(await query("(select count(*) from amuhon_checkout_attempts where livemode="+live+")"),2);
+    if (process.argv[2].startsWith("--refund-check")) {
+      child.stdin.write("commit;\n");
+      const primary=session;
+      await pay("evt_primary","pi_first");
+      const {exerciseRefunds,checkPrimary}=await import("./refund-check.mjs");
+      await checkPrimary({id,account,live,primary,query,rpc,child,admin});
+      session={...originalSession,expires_at:originalSession.expires_at-7200};
+      await pay("evt_lateextra","pi_second");
+      const excess=session;
+      session=primary;
+      assert.equal((await admin("attention")).paymentState,"multiple");
+      assert.equal((await invokeHold({reason:"duplicate",intent:"pi_second",yen:1480})).status,200);
+      await exerciseRefunds({id,account,live,primary,excess,query,rpc,child,admin});
+      return;
+    }
     child.stdin.write("rollback;\n");
     session=originalSession;
     posts=1;
