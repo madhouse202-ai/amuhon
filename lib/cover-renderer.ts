@@ -145,32 +145,88 @@ function drawBotanicalPanel(
   );
 }
 
-function fitBotanicalTitle(
-  context: CanvasRenderingContext2D,
-  title: string,
-  editor: string,
-  maxTitleWidth: number,
-  maxEditorWidth: number,
-  safeHeight: number,
-  outputDpi: number,
-) {
-  const fontFamily = '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif';
-  for (let fontSizePt = 20; fontSizePt >= 6; fontSizePt -= 0.5) {
-    const titleFontPx = fontSizePt * outputDpi / 72;
-    const editorFontPx = Math.max(5 * outputDpi / 72, fontSizePt * 0.45 * outputDpi / 72);
-    context.font = `bold ${titleFontPx}px ${fontFamily}`;
-    const titleLines = wrapCanvasText(context, title, maxTitleWidth);
-    context.font = `${editorFontPx}px ${fontFamily}`;
-    const editorLines = wrapCanvasText(context, editor, maxEditorWidth);
-    const titleLineHeight = titleFontPx * 1.32;
-    const editorLineHeight = editorFontPx * 1.3;
-    const gap = 4 * outputDpi / 25.4;
-    const blockHeight = titleLines.length * titleLineHeight + gap + editorLines.length * editorLineHeight;
-    if (blockHeight <= safeHeight) {
-      return { titleLines, editorLines, titleFontPx, editorFontPx, titleLineHeight, editorLineHeight, gap, blockHeight, fontFamily };
+const family = '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif';
+type CoverBook = Pick<BookData,"title"|"editor"|"coverStyle"|"coverColor">;
+type Layout = NonNullable<ReturnType<typeof calculateCoverLayout>>;
+
+function inside(ctx: CanvasRenderingContext2D, line:string, x:number, y:number,
+  left:number, top:number, right:number, bottom:number) {
+  const m=ctx.measureText(line);
+  return x-m.actualBoundingBoxLeft>=left && x+m.actualBoundingBoxRight<=right &&
+    y-m.actualBoundingBoxAscent>=top && y+m.actualBoundingBoxDescent<=bottom;
+}
+
+// The same ink bounds gate the final screen and the worker's actual 350 dpi render.
+function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:number, layout:Layout,
+  dpi:number, showSpineText:boolean, color:string, paint:boolean) {
+  const sx=Math.round(layout.coverWidthMm/25.4*dpi)/layout.coverWidthMm;
+  const sy=Math.round(layout.coverHeightMm/25.4*dpi)/layout.coverHeightMm;
+  const x=(layout.panels.front.xMm+BOOK_PRODUCTION.trimWidthMm/2)*sx;
+  const y=layout.coverHeightMm/2*sy;
+  const botanical=book.coverStyle==="botanical";
+  const title=book.title.trim()||"わたしの本", editor=book.editor.trim()||"編者";
+  const halfHeight=(botanical?34:64)*sy;
+  ctx.save();
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.textAlign="center";
+  ctx.textBaseline="alphabetic";
+  ctx.fillStyle=color;
+  let fits=false;
+  for(let pt=20;pt>=9;pt-=0.5){
+    const t=pt*dpi/72, e=Math.max(7,pt*0.45)*dpi/72;
+    const titleStep=t*(botanical?1.32:1.5), editorStep=e*(botanical?1.3:1.4);
+    const gap=botanical?4*dpi/25.4:12*sy;
+    const titleFont=`bold ${t}px ${family}`, editorFont=`${e}px ${family}`;
+    ctx.font=titleFont;
+    const titles=wrapCanvasText(ctx,title,(botanical?71:81)*sx);
+    ctx.font=editorFont;
+    const editors=wrapCanvasText(ctx,editor,(botanical?65:81)*sx);
+    const height=titles.length*titleStep+gap+editors.length*editorStep;
+    if(height>halfHeight*2) continue;
+    const top=y-height/2;
+    const lines=[
+      ...titles.map((line,i)=>({line,font:titleFont,alpha:1,baseline:top+t*(botanical?0.9:0.86)+i*titleStep})),
+      ...editors.map((line,i)=>({line,font:editorFont,alpha:botanical?0.95:0.85,baseline:top+titles.length*titleStep+gap+e+i*editorStep})),
+    ];
+    const halfWidth=(botanical?36:42)*sx;
+    if(!lines.every(row=>{
+      ctx.font=row.font;
+      return inside(ctx,row.line,x,row.baseline,x-halfWidth,y-halfHeight,x+halfWidth,y+halfHeight);
+    })) continue;
+    if(paint) for(const row of lines){
+      ctx.font=row.font;
+      ctx.globalAlpha=row.alpha;
+      ctx.fillText(row.line,x,row.baseline);
     }
+    fits=true;
+    break;
   }
-  throw new Error("表紙のタイトルと編者名が植物枠の内側に収まりません。文字数を短くしてください。");
+  if(!fits) throw Error("表紙の書名・編者名が安全領域に収まりません。改行を減らすか、書名・編者名を短くしてください。");
+  const spine=layout.panels.spine;
+  const spineTextLayout=showSpineText?calculateSpineTextLayout(pages,title,editor):null;
+  // Thin spines have no lettering by design. Never silently drop an overlong title.
+  const error="背表紙に書名・編者名が収まりません。表紙設定で書名・編者名を短くしてください。";
+  if(showSpineText && !spineTextLayout && calculateSpineTextLayout(pages,"本","")) throw Error(error);
+  if (spineTextLayout) {
+    ctx.globalAlpha=0.92;
+    ctx.textBaseline="middle";
+    ctx.font=`${spineTextLayout.fontSizeMm*sx}px ${family}`;
+    const center=(spine.xMm+spine.widthMm/2)*sx;
+    Array.from(spineTextLayout.text).forEach((char,i)=>{
+      const cy=(spineTextLayout.startYmm+i*spineTextLayout.lineHeightMm)*sy;
+      if(!inside(ctx,char,center,cy,(spine.xMm+1)*sx,(layout.panels.trimTopMm+5)*sy,
+        (spine.xMm+spine.widthMm-1)*sx,(layout.coverHeightMm-layout.panels.trimTopMm-5)*sy)) throw Error(error);
+      if(paint) ctx.fillText(char,center,cy);
+    });
+  }
+  ctx.restore();
+}
+
+export function checkCoverLettering(book:CoverBook,pages:number){
+  const ctx=document.createElement("canvas").getContext("2d");
+  const layout=calculateCoverLayout(pages);
+  if(!ctx || !layout) throw Error("表紙の文字を確認できません。");
+  drawLettering(ctx,book,pages,layout,BOOK_PRODUCTION.dpi,true,"black",false);
 }
 
 function wrapCanvasText(context: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -222,14 +278,9 @@ export async function renderSpreadCoverPng(
     blue: { background: "#315f8f", foreground: "#f7f4e9" },
     green: { background: "#47704e", foreground: "#f7f4e9" },
   }[book.coverColor];
-  const title = book.title.trim() || "わたしの本";
-  const editor = book.editor.trim() || "編者";
   const heightMm = layout.coverHeightMm;
   const botanicalArtwork = book.coverStyle === "botanical" ? await loadBotanicalArtwork(book.coverColor) : null;
   const coverTextColor = botanicalArtwork ? `rgb(${BOTANICAL_INK_RGB[book.coverColor].join(",")})` : palette.foreground;
-  const spineTextLayout = showSpineText
-    ? calculateSpineTextLayout(bodyPdfPageCount, title, editor)
-    : null;
   const canvas = document.createElement("canvas");
   const outputWidth = Math.round(layout.coverWidthMm / 25.4 * outputDpi);
   const outputHeight = Math.round(layout.coverHeightMm / 25.4 * outputDpi);
@@ -259,75 +310,9 @@ export async function renderSpreadCoverPng(
       layout.panels.back.xMm, layout);
   }
 
-  const frontX = layout.panels.front.xMm;
-  const frontCenterX = frontX + layout.panels.front.widthMm / 2;
-  const frontCenterY = heightMm / 2;
   const pxPerMmX = canvas.width / layout.coverWidthMm;
   const pxPerMmY = canvas.height / heightMm;
-  const titleFontPx = 20 * outputDpi / 72;
-  const authorFontPx = 9 * outputDpi / 72;
-  const maxTextWidthPx = (BOOK_PRODUCTION.trimWidthMm - 24) * pxPerMmX;
-
-  context.save();
-  context.setTransform(1, 0, 0, 1, 0, 0);
-  context.fillStyle = coverTextColor;
-  context.textAlign = "center";
-  context.textBaseline = "alphabetic";
-  const centerYPx = frontCenterY * pxPerMmY;
-  const frontCenterXPx = frontCenterX * pxPerMmX;
-  if (botanicalArtwork) {
-    const text = fitBotanicalTitle(
-      context,
-      title,
-      editor,
-      (BOOK_PRODUCTION.trimWidthMm - 34) * pxPerMmX,
-      (BOOK_PRODUCTION.trimWidthMm - 40) * pxPerMmX,
-      68 * pxPerMmY,
-      outputDpi,
-    );
-    const titleTopPx = centerYPx - text.blockHeight / 2;
-    context.font = `bold ${text.titleFontPx}px ${text.fontFamily}`;
-    text.titleLines.forEach((line, index) => {
-      context.fillText(line, frontCenterXPx, titleTopPx + text.titleFontPx * 0.9 + index * text.titleLineHeight);
-    });
-    context.globalAlpha = 0.95;
-    context.font = `${text.editorFontPx}px ${text.fontFamily}`;
-    text.editorLines.forEach((line, index) => {
-      context.fillText(line, frontCenterXPx,
-        titleTopPx + text.titleLines.length * text.titleLineHeight + text.gap + text.editorFontPx + index * text.editorLineHeight);
-    });
-  } else {
-    context.font = `bold ${titleFontPx}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`;
-    const titleLines = wrapCanvasText(context, title, maxTextWidthPx);
-    const titleLineHeight = titleFontPx * 1.5;
-    const titleBlockHeight = titleLines.length * titleLineHeight;
-    const authorGapPx = 12 * pxPerMmY;
-    const authorHeight = authorFontPx * 1.4;
-    const titleTopPx = centerYPx - (titleBlockHeight + authorGapPx + authorHeight) / 2;
-    const baselineOffset = titleFontPx * 0.86;
-    titleLines.forEach((line, index) => {
-      context.fillText(line, frontCenterXPx, titleTopPx + baselineOffset + index * titleLineHeight);
-    });
-    context.globalAlpha = 0.85;
-    context.font = `${authorFontPx}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`;
-    context.fillText(editor, frontCenterXPx, titleTopPx + titleBlockHeight + authorGapPx + authorFontPx);
-  }
-  context.restore();
-
-  if (spineTextLayout) {
-    context.save();
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = coverTextColor;
-    context.globalAlpha = 0.92;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.font = `${spineTextLayout.fontSizeMm * pxPerMmX}px "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif`;
-    const spineCenterXPx = (layout.panels.spine.xMm + layout.panels.spine.widthMm / 2) * pxPerMmX;
-    Array.from(spineTextLayout.text).forEach((character, index) => {
-      context.fillText(character, spineCenterXPx, (spineTextLayout.startYmm + index * spineTextLayout.lineHeightMm) * pxPerMmY);
-    });
-    context.restore();
-  }
+  drawLettering(context,book,bodyPdfPageCount,layout,outputDpi,showSpineText,coverTextColor,true);
 
   if (book.coverStyle === "classic") {
     context.save();

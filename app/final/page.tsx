@@ -1,6 +1,7 @@
 "use client";
 
 import { createRoot } from "react-dom/client";
+import { checkCoverLettering } from "@/lib/cover-renderer";
 import { flushSync } from "react-dom";
 import Image from "next/image";
 import {
@@ -1203,8 +1204,15 @@ export default function FinalPage() {
     router.push("/cover");
   };
 
+  const [coverIssue,setCoverIssue]=useState("");
   const openOrder = () => {
     if (!canPrint || !data || !submissionPageCountValid) return;
+    try {
+      checkCoverLettering(data,submissionPageCount);
+    } catch (error) {
+      setCoverIssue(error instanceof Error ? error.message : "表紙の文字を確認できません。");
+      return;
+    }
     sessionStorage.setItem(COVER_PAGE_COUNT_SESSION_KEY, JSON.stringify({
       bodyPdfPageCount: submissionPageCount,
       sourceHashes: works.map(work => work.sourceSha256),
@@ -1684,6 +1692,7 @@ export default function FinalPage() {
           )}
           {canPrint && (
             <div className="mt-4">
+              {coverIssue && <p role="alert" className="text-red-800">{coverIssue}</p>}
               <button className="min-h-14 w-full break-words rounded-xl bg-emerald-900 px-5 py-4 text-lg font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50" type="button" onClick={openOrder} disabled={!submissionPageCountValid}>
                 注文内容を確認して進む
               </button>

@@ -44,7 +44,7 @@ async function renderCoverWithCanvasRecorder(book, pageCount, outputDpi, usePrev
     setTransform() {},
     fillRect(...rect) { backgroundFills.push({ color: this.fillStyle, rect }); },
     fillText(text, x, y) { textCalls.push({ text, x, y }); },
-    measureText(text) { return { width: Array.from(text).length * 10 }; },
+    measureText(text) { return { width: Array.from(text).length * 10, actualBoundingBoxLeft:1,actualBoundingBoxRight:1,actualBoundingBoxAscent:1,actualBoundingBoxDescent:1 }; },
     strokeRect() {},
   };
   const palette = { red: "#9e2f2f", blue: "#315f8f", green: "#47704e" };
