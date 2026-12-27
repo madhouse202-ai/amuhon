@@ -1,10 +1,12 @@
 
-import { NextResponse } from "next/server";
+import { NextResponse } from "next/server.js";
 import { timingSafeEqual } from "node:crypto";
-import { estimateBodyPageCount } from "@/lib/book-layout";
-import { resolveAozoraEditionByXhtmlUrl } from "@/lib/aozora-edition.ts";
-import { createAozoraCommercialRightsSnapshot } from "@/lib/aozora-commercial-rights.ts";
-import { editionEncoding, extractEditionText } from "@/lib/aozora-body.ts";
+import { estimateBodyPageCount } from "../../../lib/book-layout.ts";
+import { resolveAozoraEditionByXhtmlUrl } from "../../../lib/aozora-edition.ts";
+import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
+import { editionEncoding, extractEditionText } from "../../../lib/aozora-body.ts";
+import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
+import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
 
 type TextPart = {
   type: "text";
@@ -13,6 +15,7 @@ type TextPart = {
 
 type ContentPart = TextPart;
 const AOZORA_FETCH_TIMEOUT_MS = 20_000;
+const headers = { "Cache-Control": "no-store, private" };
 
 function isTrustedRendererRequest(request: Request): boolean {
   const configured = process.env.AMUHON_PDF_WORKER_SECRET;
@@ -78,6 +81,31 @@ export async function GET(request: Request) {
         { status: 502 }
       );
     }
+    // A saved URL and a renderer credential never substitute for current rights.
+    const { work } = edition;
+    const catalogRights = createAozoraCommercialRightsSnapshot(work, {
+      fetchedAt: edition.catalogFetchedAt, sha256: edition.catalogSha256,
+    });
+    const denied = () => NextResponse.json({ error: "現在利用できない作品です。" }, { status: 403, headers });
+    const unavailable = () => NextResponse.json({ error: "作品の利用条件を確認できません。" }, { status: 503, headers });
+    if (!catalogRights || !isAozoraSaleCandidate(catalogRights.classification, catalogRights)) return denied();
+    const config = getSupabaseServerConfig();
+    if (!config) return unavailable();
+    const result = await callOrderRpc(config, "check_amuhon_works_commercial_rights_v1", {
+      p_works: [{
+        id: work.id, title: work.title, author: work.author, cardUrl: work.cardUrl,
+        textUrl: work.textUrl, xhtmlUrl: work.xhtmlUrl, sourceMetadata: work.sourceMetadata,
+        contributors: work.contributors.map(({ name, role }) => ({ name, role })),
+        sourceSha256: work.sourceSha256, catalogRights,
+      }],
+    }).catch(() => null);
+    const approval = result?.ok && result.status === 200 ? parseCommercialRightsApproval(result.data) : null;
+    if (!approval) return unavailable();
+    if (!approval.approved) return denied();
+    const [notice] = approval.notices;
+    if (approval.notices.length !== 1 || notice.workId !== work.id ||
+        notice.sourceSha256 !== work.sourceSha256 || notice.conditions !== AOZORA_ATTRIBUTION_NOTICE) return unavailable();
+
     const bytes = edition.bytes;
     const contentType = edition.contentType;
 
@@ -91,21 +119,16 @@ export async function GET(request: Request) {
     }
 
     if (new URL(request.url).searchParams.get("estimate") === "1") {
-      return NextResponse.json({ pageCount: estimateBodyPageCount(text), sourceUrl, sourceSha256: edition.work.sourceSha256 });
+      return NextResponse.json({ pageCount: estimateBodyPageCount(text), sourceUrl, sourceSha256: edition.work.sourceSha256 }, { headers });
     }
-
-    const catalogRights = includeInternalRights ? createAozoraCommercialRightsSnapshot(edition.work, {
-      fetchedAt: edition.catalogFetchedAt,
-      sha256: edition.catalogSha256,
-    }) : undefined;
 
     return NextResponse.json({
       text,
       content: makeContent(text),
       sourceUrl: edition.work.xhtmlUrl,
       sourceSha256: edition.work.sourceSha256,
-      ...(catalogRights ? { catalogRights } : {}),
-    }, includeInternalRights ? { headers: { "Cache-Control": "no-store, private" } } : undefined);
+      ...(includeInternalRights ? { catalogRights } : {}),
+    }, { headers });
   } catch {
     console.error("[aozora] AOZORA_TEXT_RESOLUTION_FAILURE");
 

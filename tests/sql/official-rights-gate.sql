@@ -59,7 +59,9 @@ select work_id, jsonb_build_object('id',work_id,'title',title,'author',author,'c
        'personIds',array[person_id],'copyrightFlags',array['なし'],'missingCopyrightFlagRows',0)
        order by relation_ordinal) from public.amuhon_aozora_rights_catalog_parties p
        where p.work_id=w.work_id and p.import_id=w.import_id))) as item
-from public.amuhon_aozora_rights_catalog_works w;
+from public.amuhon_aozora_rights_catalog_works w
+where exists (select from public.amuhon_aozora_rights_catalog_imports i
+              where i.import_id=w.import_id and i.state='current');
 
 create function pg_temp.check_scope(expected text[]) returns void language plpgsql as $$
 declare shelf jsonb := public.get_amuhon_public_aozora_rights_work_ids_v1(); r record; ok boolean;
