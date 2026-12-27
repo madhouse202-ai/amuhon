@@ -3,7 +3,7 @@ import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { paymentEnvironmentMatches } from "../../../../../lib/order-checkout-server.ts";
-import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
+import { serverPaymentRecords } from "../../../../../lib/order-production-gate.ts";
 import { getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { validatePaidCheckoutSession } from "../../../../../lib/stripe-paid-session-validation.ts";
 
@@ -76,7 +76,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const token = readOrderUploadCookie(request, orderId);
   if (!token) return fail("注文状況を確認する権限がありません。", 403);
 
-  const stripe = getStripeServerConfig();
+  const stripe = getStripeServerConfig("reconcile");
   const supabase = getSupabaseServerConfig();
   if (!stripe || !supabase) return fail("決済状況を確認できません。時間をおいて再試行してください。", 503);
 
@@ -119,7 +119,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("決済状況を安全に照合できません。注文状況を確認してください。", 409);
   }
 
-  if (preprintEnabled() && !await paymentEnvironmentMatches(supabase,paymentAccount(),stripe.livemode)) return fail("決済環境を確認できません。",503);
+  if (serverPaymentRecords() && !await paymentEnvironmentMatches(supabase,paymentAccount(),stripe.livemode)) return fail("決済環境を確認できません。",503);
   let stripeSession: unknown;
   try {
     const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {

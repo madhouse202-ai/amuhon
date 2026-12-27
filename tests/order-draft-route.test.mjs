@@ -18,6 +18,19 @@ process.env.SUPABASE_SECRET_KEY = "sb_secret_test-only-server-key";
 process.env.ORDER_RATE_LIMIT_SECRET = "test-only-rate-limit-secret-with-32-characters";
 process.env.ORDER_APP_ORIGIN = "https://app.test";
 
+test("closing new intake stops orders before body processing even in local legacy mode", async t => {
+  const old=process.env.AMUHON_ORDER_INTAKE_ENABLED;
+  t.after(()=>{
+    if(old===undefined) delete process.env.AMUHON_ORDER_INTAKE_ENABLED;
+    else process.env.AMUHON_ORDER_INTAKE_ENABLED=old;
+  });
+  const request=()=>new Request("https://app.test/api/orders",{method:"POST"});
+  process.env.AMUHON_ORDER_INTAKE_ENABLED="0";
+  assert.equal((await POST(request())).status,503);
+  process.env.AMUHON_ORDER_INTAKE_ENABLED="1";
+  assert.equal((await POST(request())).status,415);
+});
+
 const input = {
   idempotencyKey: "d9d71ea0-115c-4b26-8c1d-86bead2aecc4",
   customer: {

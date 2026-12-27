@@ -1,4 +1,4 @@
-import { paymentDeploymentMatches, preprintEnabled } from "./order-production-gate.ts";
+import { paymentDeploymentMatches, paymentOperationEnabled, preprintEnabled, serverPaymentRecords } from "./order-production-gate.ts";
 
 export function paymentAccount() {
   return process.env.STRIPE_MODE === "live" ? process.env.STRIPE_LIVE_ACCOUNT_ID : process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
@@ -17,10 +17,13 @@ export type StripeServerConfig = {
 };
 
 /** A mode must be explicit, and the secret-key prefix must agree with it. */
-export function getStripeServerConfig(): StripeServerConfig | null {
+export function getStripeServerConfig(operation: "checkout"|"webhook"|"reconcile" = "checkout"): StripeServerConfig | null {
   const mode = process.env.STRIPE_MODE;
-  if (!paymentDeploymentMatches() || (mode === "live" && !preprintEnabled())) return null;
-  if (preprintEnabled() && (!paymentSigningSecret()?.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(paymentAccount() ?? ""))) return null;
+  const existing = operation !== "checkout";
+  if (!paymentOperationEnabled(operation) || !paymentDeploymentMatches(process.env, existing)) return null;
+  if (!existing && mode === "live" && !preprintEnabled()) return null;
+  if ((existing ? serverPaymentRecords() : preprintEnabled()) &&
+    (!paymentSigningSecret()?.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(paymentAccount() ?? ""))) return null;
   const secretKey = mode === "live" ? process.env.STRIPE_LIVE_SECRET_KEY : process.env.STRIPE_SECRET_KEY;
   if ((mode !== "test" && mode !== "live") || !secretKey || secretKey.length < 16) return null;
 

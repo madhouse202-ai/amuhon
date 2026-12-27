@@ -23,7 +23,7 @@ const unknown:Result={state:"unknown"};
 // Never send this server-only snapshot or Stripe identifiers to the browser.
 export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:string,allowReconcile:boolean,
   retirement?:Record<string,unknown>, beforeExpiry?:readonly (string|null)[]):Promise<Result> {
-  const stripe=getStripeServerConfig();
+  const stripe=getStripeServerConfig("reconcile");
   const account=paymentAccount();
   if(!stripe || !await paymentEnvironmentMatches(db,account,stripe.livemode)) return unknown;
   const result=retirement ? {ok:true,data:retirement} : await callOrderRpc(db,"amuhon_resume_context",owner);

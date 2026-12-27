@@ -24,7 +24,8 @@ export function refundReference(event:Row, live:boolean) {
 }
 
 export async function checkRefundEvents(order:string|null,event:Row|null) {
-  const stripe=getStripeServerConfig(), account=paymentAccount(), db=getSupabaseServerConfig();
+  const operation=event ? "webhook" : "reconcile";
+  const stripe=getStripeServerConfig(operation), account=paymentAccount(), db=getSupabaseServerConfig();
   if (!stripe || !account || !db) throw Error("REFUND_CONFIG");
   const rpc=async(name:string,args:Row)=>{
     const result=await callOrderRpc(db,name,args);
@@ -77,7 +78,7 @@ export async function checkRefundEvents(order:string|null,event:Row|null) {
           (ref.refund!==null && !data.some(row=>row.id===ref.refund && row.amount===ref.amount))))
         throw Error("REFUND_REFERENCE");
       return {account:identity,session,intent,charge,refunds:{complete:true,data}};
-    });
+    },operation);
     if (!["partial","full","pending","failed"].includes(String(result.result))) verified=false;
   }
   if (order && verified) {

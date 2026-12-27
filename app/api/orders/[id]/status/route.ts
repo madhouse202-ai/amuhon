@@ -1,4 +1,4 @@
-import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
+import { preprintEnabled, serverPaymentRecords, paymentOperationEnabled } from "../../../../../lib/order-production-gate.ts";
 import { inspectResume } from "../../../../../lib/order-resume-server.ts";
 import { validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
@@ -13,7 +13,7 @@ function fail(message: string, status: number) {
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  if (!preprintEnabled() || !validOrderPostOrigin(request)) return fail("注文状況を確認できません。",403);
+  if (!serverPaymentRecords() || !validOrderPostOrigin(request)) return fail("注文状況を確認できません。",403);
   return GET(request,context);
 }
 
@@ -26,7 +26,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (!config) return fail("注文状況サービスが未設定です。", 503);
   try {
     let edition: Record<string, unknown> = {};
-    if (preprintEnabled()) {
+    if (serverPaymentRecords()) {
       const proof = await callOrderRpc(config, "amuhon_preprint_status", {p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token)});
       if (!proof.ok) return fail("生成状態を確認できません。", 503);
       if (!proof.data?.state) return fail("注文の版を確認できません。",409);
@@ -54,7 +54,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       p_upload_token_hash: hashOrderUploadToken(token),
     });
     if (!result.ok || !result.data || result.data.orderId !== id) return fail("注文状況を取得できませんでした。", 502);
-    const receipt = preprintEnabled() ? await callOrderRpc(config, "amuhon_order_receipt", {
+    const receipt = serverPaymentRecords() ? await callOrderRpc(config, "amuhon_order_receipt", {
       p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token),
     }).catch(()=>({ok:false,data:null})) : null;
     if (receipt && (!receipt.ok || !receipt.data) && result.data.status!=="paid") return fail("注文情報の再確認が必要です。", 503);
@@ -83,7 +83,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       amountYen: result.data.amountYen,
       currency: result.data.currency,
       priceConsistent: result.data.priceConsistent === true,
-      canCheckout: !paid && Boolean(eligible) && (!receipt || (result.data.filesVerified===true &&
+      canCheckout: paymentOperationEnabled("checkout") && (!receipt || preprintEnabled()) && !paid && Boolean(eligible) && (!receipt || (result.data.filesVerified===true &&
         result.data.priceConsistent===true && !receipt.data?.review)),
       checkoutState: result.data.checkoutState,
       livemode: result.data.livemode === true ? true : result.data.livemode === false ? false : null,

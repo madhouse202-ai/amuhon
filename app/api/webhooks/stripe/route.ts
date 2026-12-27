@@ -2,7 +2,7 @@ import { checkRefundEvents, refundEvents, refundReference } from "../../../../li
 import { paymentEvidence } from "../../../../lib/stripe-paid-evidence.ts";
 import { paymentEnvironmentMatches } from "../../../../lib/order-checkout-server.ts";
 import { readStripeObject } from "../../../../lib/order-resume-server.ts";
-import { preprintEnabled } from "../../../../lib/order-production-gate.ts";
+import { serverPaymentRecords } from "../../../../lib/order-production-gate.ts";
 import { verifyStripeWebhookSignature } from "../../../../lib/stripe-webhook-signature.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../../lib/order-checkout-server.ts";
 import { getStripeServerConfig, paymentAccount, paymentSigningSecret, isCheckoutSessionIdForMode } from "../../../../lib/stripe-mode.ts";
@@ -68,7 +68,7 @@ function isUuid(value: unknown): value is string {
 
 export async function POST(request: Request) {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return fail(415);
-  const stripe = getStripeServerConfig();
+  const stripe = getStripeServerConfig("webhook");
   const webhookSecret = paymentSigningSecret();
   if (!stripe || !webhookSecret || !webhookSecret.startsWith("whsec_")) return fail(503);
   const rawBody = await readLimitedBody(request);
@@ -84,12 +84,12 @@ export async function POST(request: Request) {
   }
   if (typeof event.id !== "string" || !/^evt_[A-Za-z0-9]+$/.test(event.id) || event.livemode !== stripe.livemode) return fail(400);
   if (event.account !== undefined && (!paymentAccount() || event.account !== paymentAccount())) return fail(400);
-  if (preprintEnabled()) {
+  if (serverPaymentRecords()) {
     const config = getSupabaseServerConfig();
     if (!config || !await paymentEnvironmentMatches(config,paymentAccount(),stripe.livemode)) return fail(503);
   }
   if (typeof event.type==="string" && refundEvents.includes(event.type)) {
-    if (!preprintEnabled()) return fail(503);
+    if (!serverPaymentRecords()) return fail(503);
     const ref=refundReference(event,stripe.livemode);
     if (!ref) return fail(400);
     try {
@@ -97,7 +97,7 @@ export async function POST(request: Request) {
       return Response.json({received:true});
     } catch { return fail(503); }
   }
-  if (preprintEnabled() && event.type === "charge.dispute.created") {
+  if (serverPaymentRecords() && event.type === "charge.dispute.created") {
     const obj = (event.data as { object?: Record<string, unknown> })?.object;
     const yen = obj?.amount;
     if (!obj || obj.livemode !== stripe.livemode || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||

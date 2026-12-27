@@ -12,7 +12,7 @@ import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts
 import { MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
-import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../lib/order-production-gate.ts";
+import { isLegacyBuyerAssetFlowEnabled, preprintEnabled, paymentOperationEnabled } from "../../../lib/order-production-gate.ts";
 import { CURRENT_BODY_LAYOUT_VERSION } from "../../../lib/production.ts";
 import { parseEditorNotes } from "../../../lib/editor-notes.ts";
 
@@ -125,7 +125,7 @@ export async function POST(request: Request) {
   if (process.env.AMUHON_PRIVATE_DEMO === "1") {
     return errorResponse("非公開の本棚確認中です。テスト注文はまだ利用できません。", 503);
   }
-  if (!isLegacyBuyerAssetFlowEnabled() && !preprintEnabled()) {
+  if (!paymentOperationEnabled("order") || (!isLegacyBuyerAssetFlowEnabled() && !preprintEnabled())) {
     return errorResponse("印刷データをサーバーで安全に準備する注文機能を整備中です。入力内容は保存されていません。", 503);
   }
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {

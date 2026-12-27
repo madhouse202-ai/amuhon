@@ -20,7 +20,7 @@ export async function POST(request: Request, context: {params: Promise<{id:strin
       !(input.intent === null || (typeof input.intent === "string" && /^pi_[A-Za-z0-9]{1,128}$/.test(input.intent))) ||
       !(input.yen === null || (input.intent && Number.isSafeInteger(input.yen) && input.yen > 0))) return reply(400);
 
-  const stripe = getStripeServerConfig();
+  const stripe = getStripeServerConfig("reconcile");
   const account = paymentAccount();
   const db = createAdminServiceClient();
   if (!db || !stripe || !account) return reply(503);

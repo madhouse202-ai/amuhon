@@ -48,9 +48,10 @@ function project(snapshot: Snapshot, account:string, live:boolean, order:string,
 }
 
 // Call begin and finish in separate committed RPCs. A failed finish leaves the hold in place.
-export async function reconcileRefunds(order:string,intent:string,rpc:Rpc,read:()=>Promise<Snapshot>) {
+export async function reconcileRefunds(order:string,intent:string,rpc:Rpc,read:()=>Promise<Snapshot>,
+  operation:"webhook"|"reconcile"="reconcile") {
   const account=paymentAccount();
-  const stripe=getStripeServerConfig();
+  const stripe=getStripeServerConfig(operation);
   if (!stripe || !account || !isUuid(order) || !/^pi_[A-Za-z0-9]+$/.test(intent)) throw Error("REFUND_CONFIG_INVALID");
   const base={p_order_id:order,p_account_id:account,p_live:stripe.livemode};
   const {ticket}=await rpc("begin_amuhon_refund_check",{...base,p_intent:intent});
