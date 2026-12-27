@@ -15,6 +15,7 @@ const refundLabels: Record<string,string> = {
   succeeded:"返金成功", failed:"失敗・取消あり", canceled:"取消し",
 };
 type AdminOrderDetail = {
+  refundScanPending?: boolean;
   refundChecks?: Array<{intent:string;result:string;role:string|null;total:number|null;at:string;
     items:Array<{id:string;amount:number;status:string}>}>;
   refundHold?: {reason:keyof typeof holdReasons; startedAt:string; fulfillmentAtStart:string; intent:string|null; plannedYen:number|null} | null;
@@ -203,6 +204,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
         <p className="mt-2 break-all text-sm">注文ID {order.id}</p>
         <div className="my-3 grid gap-2">
           <h3 className="font-semibold">返金の照合</h3>
+          {order.refundScanPending && <p>返金の再照合が完了していません。入稿・発送を停止中です。</p>}
           {!order.refundChecks?.length && <p>照合記録なし（返金の有無は未確認）</p>}
           {order.refundChecks?.map(check=><div key={check.intent} className="break-all text-sm">
             <p>{check.role==="primary"?"正規入金":check.role==="excess"?"余剰入金":"帰属未確定"}　{check.intent}</p>

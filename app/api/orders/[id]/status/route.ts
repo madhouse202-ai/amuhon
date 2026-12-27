@@ -56,9 +56,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     if (!result.ok || !result.data || result.data.orderId !== id) return fail("注文状況を取得できませんでした。", 502);
     const receipt = preprintEnabled() ? await callOrderRpc(config, "amuhon_order_receipt", {
       p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token),
-    }) : null;
-    if (receipt && (!receipt.ok || !receipt.data)) return fail("注文情報の再確認が必要です。", 503);
-    const resume = receipt && edition.deliveryConfirmed && typeof edition.digest==="string"
+    }).catch(()=>({ok:false,data:null})) : null;
+    if (receipt && (!receipt.ok || !receipt.data) && result.data.status!=="paid") return fail("注文情報の再確認が必要です。", 503);
+    const resume = receipt?.ok && edition.deliveryConfirmed && typeof edition.digest==="string"
       ? await inspectResume(config,{p_order_id:id,p_upload_token_hash:hashOrderUploadToken(token)},
           edition.digest,request.method==="POST").catch(()=>({state:"unknown" as const,paid:false}))
       : null;
@@ -69,7 +69,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       ...edition,
       orderNumber: receipt?.data?.orderNumber,
       title: receipt?.data?.title,
-      review: receipt?.data?.review || resume?.state==="review",
+      review: receipt?.data?.review===true || resume?.state==="review",
+      fulfillmentConfirmed: paid && receipt?.ok===true && receipt.data?.review===false &&
+        receipt.data.fulfillable===true && resume?.state==="paid",
       resumeState: resume?.state,
       // A payment first discovered during this read cannot authorize starting another edition.
       previouslyPaid: result.data.status==="paid" && resume?.state==="paid",

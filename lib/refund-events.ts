@@ -41,6 +41,7 @@ export async function checkRefundEvents(order:string|null,event:Row|null) {
   });
   if (!isUuid(context.order) || (order && order!==context.order) || !Array.isArray(context.items) ||
       !context.items.length) return false;
+  if (order && !isUuid(context.scan)) return false;
   const identity=await get("account");
   if (identity.object!=="account" || identity.id!==account) throw Error("REFUND_ACCOUNT");
   let verified=true;
@@ -63,8 +64,8 @@ export async function checkRefundEvents(order:string|null,event:Row|null) {
     // A clean admin scan must not freeze an unrelated, unrefunded payment.
     // Once evidence exists, begin the hold before re-reading authoritative state.
     if (!event && !item.known && !item.events.length) {
-      const probe=await list().catch(()=>null);
-      if (probe?.length===0) continue;
+      const probe=await list();
+      if (probe.length===0) continue;
     }
     const result=await reconcileRefunds(context.order,pid,rpc,async()=>{
       if (!isCheckoutSessionIdForMode(item.session,stripe.mode)) throw Error("REFUND_SESSION");
@@ -78,6 +79,12 @@ export async function checkRefundEvents(order:string|null,event:Row|null) {
       return {account:identity,session,intent,charge,refunds:{complete:true,data}};
     });
     if (!["partial","full","pending","failed"].includes(String(result.result))) verified=false;
+  }
+  if (order && verified) {
+    const end=await rpc("finish_amuhon_refund_scan",{
+      p_order_id:order,p_account_id:account,p_live:stripe.livemode,p_scan:context.scan,
+    });
+    return end.finished===true;
   }
   return verified;
 }

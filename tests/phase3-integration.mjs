@@ -240,6 +240,10 @@ export async function integration(dockerArgs,fixture){
     if (process.argv[2].startsWith("--refund-")) {
       child.stdin.write("commit;\n");
       const primary=session;
+      if(process.argv[2].startsWith("--refund-events")) {
+        const {paymentSafety}=await import("./payment-safety.mjs");
+        await paymentSafety({child,pay,query,live,origin,id,ctx,read,admin});
+      }
       await pay("evt_primary","pi_first");
       const {exerciseRefunds,checkPrimary}=await import("./refund-check.mjs");
       const events=process.argv[2].startsWith("--refund-events");
