@@ -233,52 +233,17 @@ test("database mode mismatch and missing mode response stop before creating a St
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("explicit live mode creates and records only a matching live Checkout Session", async () => {
-  const originalFetch = globalThis.fetch;
-  process.env.STRIPE_MODE = "live";
-  process.env.SUPABASE_URL = "https://mock-project.supabase.co";
-  process.env.SUPABASE_SECRET_KEY = "sb_secret_mock-only-not-a-real-key";
-  process.env.STRIPE_SECRET_KEY = "sk_live_server-only-mock-key";
-  process.env.ORDER_APP_ORIGIN = "https://app.test";
-  const attemptId = "5c8c89d2-1000-4f6e-8db2-2bda904b5710";
-  const startedAt = new Date(Date.now() - 1000).toISOString();
-  const liveUrl = "https://checkout.stripe.com/c/pay/cs_live_abc123";
-  const calls = [];
-  globalThis.fetch = async (input, init = {}) => {
-    const url = String(input);
-    calls.push(url);
-    if (url.endsWith("/rpc/check_amuhon_order_commercial_rights_v1")) return Response.json({ approved: true });
-    if (url.endsWith("/rpc/get_amuhon_order_rights_snapshot_v1")) return Response.json({ works: [LEGACY_ORDER_WORK] });
-    if (url.endsWith("/rpc/begin_amuhon_order_checkout_v2")) {
-      const args = JSON.parse(String(init.body));
-      assert.equal(args.p_livemode, true);
-      return Response.json({ state: "create_session", attemptId, pageCount: 64, amountYen: 1980, pricingVersion: "20261213-v1", currency: "JPY", attemptStartedAt: startedAt, livemode: true });
-    }
-    if (url.endsWith("/rpc/get_amuhon_stripe_checkout_allowed_hosts_v1")) return Response.json({ hosts: ["checkout.stripe.com"] });
-    if (url === "https://api.stripe.com/v1/checkout/sessions") {
-      assert.equal(init.headers.Authorization, "Bearer sk_live_server-only-mock-key");
-      const form = new URLSearchParams(String(init.body));
-      assert.equal(form.get("line_items[0][price_data][unit_amount]"), "1980");
-      return Response.json({
-        id: "cs_live_abc123", url: liveUrl, expires_at: Number(form.get("expires_at")),
-        object: "checkout.session", livemode: true, status: "open", mode: "payment", currency: "jpy", amount_total: 1980,
-        client_reference_id: ORDER_ID, metadata: { order_id: ORDER_ID, checkout_attempt_id: attemptId },
-      });
-    }
-    if (url.endsWith("/rpc/record_amuhon_order_checkout_session_v2")) {
-      const args = JSON.parse(String(init.body));
-      assert.equal(args.p_session_id, "cs_live_abc123");
-      assert.equal(args.p_livemode, true);
-      return Response.json({ state: "recorded", livemode: true });
-    }
-    throw new Error("unexpected request target");
-  };
+test("legacy dev Checkout cannot use live credentials",async()=>{
+  setTestEnv();
+  process.env.STRIPE_MODE="live";
+  process.env.STRIPE_SECRET_KEY="sk_live_server-only-mock-key";
+  const original=globalThis.fetch;
+  let calls=0;
+  globalThis.fetch=async()=>{calls++;throw Error("unexpected fetch");};
   try {
-    const response = await checkoutPost(request(), { params: Promise.resolve({ id: ORDER_ID }) });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { checkoutUrl: liveUrl, checkoutHost: "checkout.stripe.com" });
-    assert.equal(calls.length, 7);
-  } finally { globalThis.fetch = originalFetch; }
+    assert.equal((await checkoutPost(request(),{params:Promise.resolve({id:ORDER_ID})})).status,503);
+    assert.equal(calls,0);
+  } finally {globalThis.fetch=original;}
 });
 
 test("checkout charges only the database-authorized server amount and records an idempotent test session", async () => {
@@ -741,7 +706,7 @@ function preprintCheckout(t, options={}) {
   setTestEnv();
   const account="acct_fixture";
   Object.assign(process.env,{AMUHON_PREPRINT:"1",NEXT_PUBLIC_AMUHON_PREPRINT:"1",
-    AMUHON_PRIVATE_DEMO:"0",STRIPE_CHECKOUT_ACCOUNT_ID:account});
+    AMUHON_PRIVATE_DEMO:"0",STRIPE_WEBHOOK_SECRET:"whsec_fixture",STRIPE_CHECKOUT_ACCOUNT_ID:account});
   const attemptId="35232975-19ff-4d57-81a5-129244168af3";
   const digest="d".repeat(64);
   const start=Date.now()-(options.age??1000);
@@ -759,6 +724,7 @@ function preprintCheckout(t, options={}) {
       const args=JSON.parse(init.body);
       switch(url.split("/").at(-1)){
         case "amuhon_preprint_status":return Response.json({state:options.proof??"ready",deliveryConfirmed:true,digest});
+        case "amuhon_check_payment_environment":return Response.json({matched:true});
         case "amuhon_resume_context":
           if(options.resume) return Response.json({state:options.resume});
           if(options.legacy) return Response.json({state:"legacy"});

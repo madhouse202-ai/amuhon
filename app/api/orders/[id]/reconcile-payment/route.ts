@@ -2,7 +2,9 @@ import { paymentEvidence } from "../../../../../lib/stripe-paid-evidence.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
-import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
+import { paymentEnvironmentMatches } from "../../../../../lib/order-checkout-server.ts";
+import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
+import { getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { validatePaidCheckoutSession } from "../../../../../lib/stripe-paid-session-validation.ts";
 
 export const runtime = "nodejs";
@@ -117,6 +119,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("決済状況を安全に照合できません。注文状況を確認してください。", 409);
   }
 
+  if (preprintEnabled() && !await paymentEnvironmentMatches(supabase,paymentAccount(),stripe.livemode)) return fail("決済環境を確認できません。",503);
   let stripeSession: unknown;
   try {
     const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {

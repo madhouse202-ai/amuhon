@@ -32,7 +32,7 @@ function retentionFixture() {
 }
 const attempts=process.argv[2]==="--checkout-attempts";
 const resume=process.argv[2]==="--resume";
-const phase3=process.argv[2]==="--phase3";
+const phase3=["--phase3","--phase3-live"].includes(process.argv[2]);
 const admin=phase3 || process.argv[2]==="--admin-payments";
 const link=admin || resume || process.argv[2]==="--payment-link";
 const inventory=payments || process.argv[2]==="--retention";
@@ -44,7 +44,7 @@ function paymentFixture() {
     sql("20261226000300"),sql("20261226000400"),
     link ? (phase3?"":helpers.slice(helpers.indexOf("create function dispatch"),helpers.indexOf("create table claims")))+
       (admin ? [sql("20261216000100","create or replace function public.get_amuhon_admin_order_detail","commit;"),
-        sql("20261226000500"),sql("20261226000600"),phase3?"":readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
+        sql("20261226000500"),sql("20261226000600"),phase3?sql("20261226000700"):readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
        resume ? sql("20261226000500")+"\n"+readFileSync("tests/checkout-resume.sql","utf8") :
         readFileSync("tests/payment-link.sql","utf8")) : retentionFixture(),
   ].join("\n");
@@ -53,7 +53,7 @@ function checkoutFixture() {
   return [
     sql("20261103000100","alter table public.amuhon_orders","do $$"),
     sql("20261103000100","create table if not exists public.amuhon_stripe_webhook_events","alter table public.amuhon_stripe_webhook_events"),
-    "alter table amuhon_stripe_webhook_events add column livemode boolean;",
+    phase3 ? sql("20261111000100","alter table public.amuhon_stripe_webhook_events","do $$") : "alter table amuhon_stripe_webhook_events add column livemode boolean;",
     ...(phase3?[sql("20261123000100"),sql("20261125000100")]:["create table amuhon_order_paid_notifications(order_id uuid);"]),
     sql("20261115000100","","create or replace function public.get_amuhon_stripe_checkout_allowed_hosts_v1"),
     sql("20261129000200","create or replace function public.claim_amuhon_order_paid_notification_v1","notify pgrst"),

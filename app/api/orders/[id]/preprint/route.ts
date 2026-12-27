@@ -1,14 +1,18 @@
 import { validateOrderCustomer } from "../../../../../lib/order.ts";
+import { paymentEnvironmentMatches } from "../../../../../lib/order-checkout-server.ts";
+import { readStripeObject } from "../../../../../lib/order-resume-server.ts";
 import { preprintEnabled } from "../../../../../lib/order-production-gate.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
-import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
+import { getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { wakePreprint } from "../../../../../lib/preprint-wake.ts";
 
 async function expireUnpaid(id: string, session: string) {
   const stripe = getStripeServerConfig();
-  if (!stripe || stripe.mode !== "test" || stripe.livemode || !isCheckoutSessionIdForMode(session,"test")) return false;
+  if (!stripe || !isCheckoutSessionIdForMode(session,stripe.mode)) return false;
+  const identity = await readStripeObject("account", stripe.secretKey);
+  if (identity?.object !== "account" || identity.id !== paymentAccount()) return false;
   const url = "https://api.stripe.com/v1/checkout/sessions/" + encodeURIComponent(session);
   for (const method of ["GET","POST"]) {
     const response = await fetch(url + (method === "POST" ? "/expire" : ""), {
@@ -17,7 +21,7 @@ async function expireUnpaid(id: string, session: string) {
     });
     if (!response.ok) return false;
     const s = await response.json();
-    if (s.id !== session || s.livemode !== false || s.mode !== "payment" || s.payment_status !== "unpaid" ||
+    if (s.id !== session || s.livemode !== stripe.livemode || s.mode !== "payment" || s.payment_status !== "unpaid" ||
         s.client_reference_id !== id || s.metadata?.order_id !== id) return false;
     if (s.status === "expired") return true;
     if (s.status !== "open") return false;
@@ -46,6 +50,8 @@ export async function POST(request: Request, context: {params:Promise<{id:string
       return reply(200,{started});
     }
     if (body?.action === "retire") {
+      const stripe = getStripeServerConfig();
+      if (!stripe || !await paymentEnvironmentMatches(config,paymentAccount(),stripe.livemode)) return reply(503);
       const retire = (session: string | null) => callOrderRpc(config,"retire_amuhon_preprint",{...args,p_expired_session:session});
       let result = await retire(null);
       if (!result.ok) return reply(503);

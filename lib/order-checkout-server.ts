@@ -40,6 +40,15 @@ export async function callOrderRpc(
   return { ok: response.ok, status: response.status, data };
 }
 
+// Prevent dispatch against a project that has not yet installed or pinned the payment guard.
+export async function paymentEnvironmentMatches(config: SupabaseServerConfig, account: string | undefined, live: boolean) {
+  if (!account) return false;
+  try {
+    const check = await callOrderRpc(config, "amuhon_check_payment_environment", {p_account_id:account,p_live:live});
+    return check.ok && check.data?.matched === true;
+  } catch { return false; }
+}
+
 export function isValidOrderId(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }

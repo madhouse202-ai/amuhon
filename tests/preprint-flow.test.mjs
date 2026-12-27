@@ -24,7 +24,7 @@ function request(action, authenticated=true) {
 function config(t) {
   const values={AMUHON_PREPRINT:"1",NEXT_PUBLIC_AMUHON_PREPRINT:"1",STRIPE_MODE:"test",AMUHON_PRIVATE_DEMO:"0",
     SUPABASE_URL:"https://ahxnmkuvdpzctcwcyadl.supabase.co",SUPABASE_SECRET_KEY:"sb_secret_"+randomUUID(),
-    STRIPE_SECRET_KEY:"sk_test_"+randomUUID(),ORDER_APP_ORIGIN:origin};
+    STRIPE_CHECKOUT_ACCOUNT_ID:"acct_fixture",STRIPE_WEBHOOK_SECRET:"whsec_"+randomUUID(),STRIPE_SECRET_KEY:"sk_test_"+randomUUID(),ORDER_APP_ORIGIN:origin};
   for (const [key,value] of Object.entries(values)) {
     const old=process.env[key];
     t.after(()=>{if(old===undefined) delete process.env[key]; else process.env[key]=old;});
@@ -90,6 +90,7 @@ test("resume status authenticates owner, reconciles older payments and never off
     if(url.endsWith("/get_amuhon_order_checkout_status"))return Response.json({orderId:id,status:"ready_for_payment",
       checkoutState:"expired_review_required",filesVerified:true,priceConsistent:true,canCheckout:false});
     if(url.endsWith("/amuhon_order_receipt"))return Response.json({review:false});
+    if(url.endsWith("/amuhon_check_payment_environment"))return Response.json({matched:true});
     if(url.endsWith("/amuhon_resume_context"))return Response.json({state:"tracked",orderId:id,history,digest,price,amount:1480});
     if(url.endsWith("/reconcile_amuhon_stripe_checkout_paid_v1")){
       const args=JSON.parse(init.body);
@@ -129,6 +130,8 @@ test("no retire without cookie, no expiry for a paid or mismatched Stripe sessio
   const session="cs_test_fixture";
   let mode="paid",expired=0,closed=0;
   t.mock.method(globalThis,"fetch",async (url,init)=>{
+    if(url.endsWith("/amuhon_check_payment_environment"))return Response.json({matched:true});
+    if(url.endsWith("/account"))return Response.json({object:"account",id:"acct_fixture"});
     if(url.endsWith("/retire_amuhon_preprint")){
       if(JSON.parse(init.body).p_expired_session===session){closed++;return Response.json({retired:true});}
       return Response.json({session});

@@ -1,3 +1,13 @@
+import { paymentDeploymentMatches, preprintEnabled } from "./order-production-gate.ts";
+
+export function paymentAccount() {
+  return process.env.STRIPE_MODE === "live" ? process.env.STRIPE_LIVE_ACCOUNT_ID : process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+}
+
+export function paymentSigningSecret() {
+  return process.env.STRIPE_MODE === "live" ? process.env.STRIPE_LIVE_WEBHOOK_SECRET : process.env.STRIPE_WEBHOOK_SECRET;
+}
+
 export type StripeMode = "test" | "live";
 
 export type StripeServerConfig = {
@@ -9,7 +19,9 @@ export type StripeServerConfig = {
 /** A mode must be explicit, and the secret-key prefix must agree with it. */
 export function getStripeServerConfig(): StripeServerConfig | null {
   const mode = process.env.STRIPE_MODE;
-  const secretKey = process.env.STRIPE_SECRET_KEY;
+  if (!paymentDeploymentMatches() || (mode === "live" && !preprintEnabled())) return null;
+  if (preprintEnabled() && (!paymentSigningSecret()?.startsWith("whsec_") || !/^acct_[A-Za-z0-9]+$/.test(paymentAccount() ?? ""))) return null;
+  const secretKey = mode === "live" ? process.env.STRIPE_LIVE_SECRET_KEY : process.env.STRIPE_SECRET_KEY;
   if ((mode !== "test" && mode !== "live") || !secretKey || secretKey.length < 16) return null;
 
   const expectedPrefix = mode === "live" ? "sk_live_" : "sk_test_";

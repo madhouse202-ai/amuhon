@@ -15,7 +15,10 @@ import {createSignedAdminAssetDownload,ADMIN_ASSET_BUCKET as bucket} from "../li
 
 const sha=value=>createHash("sha256").update(value).digest("hex");
 const literal=v=>v===null?"null":"'"+(typeof v==="object"?JSON.stringify(v):String(v)).replaceAll("'","''")+"'";
-const origin="https://example.test",db="https://local.invalid",account="acct_fixture";
+const live=process.argv[2]==="--phase3-live", mode=live?"live":"test";
+const ref="abcdefghijklmnopqrst";
+const origin=live?"https://amuhon.jp":"https://example.test",db=live?"https://"+ref+".supabase.co":"https://local.invalid";
+const account="acct_fixture"+mode;
 async function assets(){
   const root="tmp/private-synthetic-order-flow";
   for(const file of readdirSync(root,{recursive:true})){
@@ -56,15 +59,18 @@ export async function integration(dockerArgs,fixture){
   const originalFetch=globalThis.fetch;
   const token="a".repeat(43),secret="whsec_"+randomUUID();
   Object.assign(process.env,{AMUHON_PREPRINT:"1",NEXT_PUBLIC_AMUHON_PREPRINT:"1",
-    AMUHON_PRIVATE_DEMO:"0",STRIPE_MODE:"test",STRIPE_CHECKOUT_ACCOUNT_ID:account,
-    STRIPE_SECRET_KEY:"sk_test_"+randomUUID(),STRIPE_WEBHOOK_SECRET:secret,ORDER_APP_ORIGIN:origin,
+    AMUHON_PRIVATE_DEMO:"0",STRIPE_MODE:mode,STRIPE_CHECKOUT_ACCOUNT_ID:live?"acct_other":account,
+    NODE_ENV:"production",VERCEL_ENV:live?"production":"preview",AMUHON_LIVE_PAYMENTS_ENABLED:live?"1":"0",
+    AMUHON_LIVE_PROJECT_REF:ref,STRIPE_LIVE_ACCOUNT_ID:live?account:"acct_other",
+    STRIPE_LIVE_SECRET_KEY:"sk_live_"+randomUUID(),STRIPE_LIVE_WEBHOOK_SECRET:live?secret:"whsec_"+randomUUID(),
+    STRIPE_SECRET_KEY:"sk_test_"+randomUUID(),STRIPE_WEBHOOK_SECRET:live?"whsec_"+randomUUID():secret,ORDER_APP_ORIGIN:origin,
     SUPABASE_URL:db,SUPABASE_SECRET_KEY:"sb_secret_"+randomUUID()});
   const id=randomUUID(),ctx={params:Promise.resolve({id})};
   const owner={p_order_id:id,p_upload_token_hash:sha(token)};
   const request=()=>new Request(origin+"/api/orders/"+id+"/status",{method:"POST",
     headers:{origin,cookie:"amuhon_order_upload_"+id+"="+token,"content-type":"application/json"},body:"{}"});
   const read=async()=> (await status(request(),ctx)).json();
-  let session,posts=0;
+  let session,posts=0,identity=account;
   globalThis.fetch=async(url,init)=>{
     if(url==="/api/orders/"+id+"/status")return status(request(),ctx);
     if(url.startsWith(db+"/rest/v1/rpc/")){
@@ -74,13 +80,13 @@ export async function integration(dockerArgs,fixture){
       if(name==="get_amuhon_stripe_checkout_allowed_hosts_v1")return Response.json({hosts:["checkout.stripe.com"]});
       return Response.json(await rpc(name,JSON.parse(init.body)));
     }
-    if(url==="https://api.stripe.com/v1/account")return Response.json({id:account,object:"account"});
+    if(url==="https://api.stripe.com/v1/account")return Response.json({id:identity,object:"account"});
     if(url==="https://api.stripe.com/v1/checkout/sessions" && init.method==="POST"){
       const form=new URLSearchParams(init.body);
       const metadata=Object.fromEntries(["order_id","checkout_attempt_id","edition_digest","pricing_version"]
         .map(k=>[k,form.get("metadata["+k+"]")]));
       posts++;
-      session={id:"cs_test_trial"+posts,object:"checkout.session",metadata,mode:"payment",livemode:false,
+      session={id:"cs_"+mode+"_trial"+posts,object:"checkout.session",metadata,mode:"payment",livemode:live,
         status:"open",payment_status:"unpaid",payment_intent:null,url:"https://checkout.stripe.com/c/pay/fixture"+posts,
         client_reference_id:form.get("client_reference_id"),expires_at:Number(form.get("expires_at")),
         amount_total:Number(form.get("line_items[0][price_data][unit_amount]")),currency:"jpy"};
@@ -88,7 +94,7 @@ export async function integration(dockerArgs,fixture){
     }
     if(session && url==="https://api.stripe.com/v1/checkout/sessions/"+session.id)return Response.json(session);
     if(url.startsWith("https://api.stripe.com/v1/payment_intents/"))return Response.json({
-      id:url.split("/").at(-1),object:"payment_intent",status:"succeeded",livemode:false,
+      id:url.split("/").at(-1),object:"payment_intent",status:"succeeded",livemode:live,
       amount:1480,amount_received:1480,currency:"jpy",metadata:session.metadata});
     throw Error("unexpected transport");
   };
@@ -107,6 +113,12 @@ export async function integration(dockerArgs,fixture){
     child.stdin.write(fixture+"\n\\pset format unaligned\n\\pset tuples_only on\n"+
       "update amuhon_order_paid_notification_settings set enabled=true; update amuhon_customer_order_notification_settings set enabled=true;\n");
     assert.equal(await query("current_setting('server_version_num')::int/10000"),17);
+    const matches=(acct,m)=>query("_amuhon_payment_matches("+literal(acct)+","+m+")");
+    assert.equal(await matches(account,live),false);
+    child.stdin.write("insert into amuhon_payment_environment(account_id,livemode) values("+literal(account)+","+live+");\n");
+    assert.equal(await matches(account,live),true);
+    assert.equal(await matches(account,!live),false);
+    assert.equal(await matches("acct_other",live),false);
     const list=await import("../app/api/admin/orders/route.ts");
     const detail=await import("../app/api/admin/orders/[id]/route.ts");
     const admin=async filter=>{
@@ -143,6 +155,22 @@ export async function integration(dockerArgs,fixture){
     assert.equal(state.pageCount,24);
     assert.equal(state.canCheckout,true);
     const start=async()=>{const res=await checkout(request(),ctx);assert.equal(res.status,200);return res.json();};
+    for(const [key,value] of [["VERCEL_ENV",live?"preview":"production"],
+      [live?"STRIPE_LIVE_WEBHOOK_SECRET":"STRIPE_WEBHOOK_SECRET",""],
+      [live?"STRIPE_LIVE_SECRET_KEY":"STRIPE_SECRET_KEY",live?"sk_test_invalidkey":"sk_live_invalidkey"],
+      ["AMUHON_LIVE_PAYMENTS_ENABLED",live?"0":"1"]]){
+      const old=process.env[key];process.env[key]=value;
+      assert.equal((await checkout(request(),ctx)).status,503,key);
+      process.env[key]=old;
+    }
+    identity="acct_wrong";
+    assert.equal((await checkout(request(),ctx)).status,503);
+    assert.equal(posts,0);
+    identity=account;
+    child.stdin.write("begin; update amuhon_payment_environment set livemode=not livemode;\n");
+    assert.equal((await checkout(request(),ctx)).status,409);
+    assert.equal(posts,0);
+    child.stdin.write("rollback;\n");
     const first=await start();
     assert.ok(first.checkoutUrl);
     assert.equal(session.amount_total,1480);
@@ -156,15 +184,41 @@ export async function integration(dockerArgs,fixture){
     assert.equal((await admin("pending")).canDownloadAssets,false);
     console.log("PASS frozen edition, price, single Checkout, tab recovery, pending admin");
 
-    async function pay(event,pi){
-      const body=JSON.stringify({id:event,type:"checkout.session.completed",livemode:false,
-        data:{object:{...session,status:"complete",payment_status:"paid",payment_intent:pi}}});
+    // Branch the same frozen order. Only the synthetic DB clock and mock Stripe object change.
+    const originalSession=session;
+    child.stdin.write("begin;\n");
+    session={...originalSession,status:"complete",payment_status:"paid",payment_intent:"pi_reconcile"};
+    assert.equal((await read()).status,"paid");
+    assert.equal((await start()).alreadyPaid,true);
+    assert.equal(posts,1);
+    child.stdin.write(`rollback; begin;
+      update amuhon_checkout_attempts set started_at=started_at-interval '2 hours',expires_epoch=expires_epoch-7200,
+        retry_before=retry_before-interval '2 hours';
+      update amuhon_orders o set stripe_checkout_started_at=a.started_at,stripe_checkout_expires_at=to_timestamp(a.expires_epoch)
+        from amuhon_checkout_attempts a where a.order_id=o.id;
+    \n`);
+    session={...originalSession,status:"expired",expires_at:originalSession.expires_at-7200};
+    assert.notEqual((await start()).checkoutUrl,first.checkoutUrl);
+    assert.equal(posts,2);
+    assert.equal(await query("(select count(*) from amuhon_checkout_attempts where livemode="+live+")"),2);
+    child.stdin.write("rollback;\n");
+    session=originalSession;
+    posts=1;
+    console.log("PASS reconciliation without webhook, payment lock and expired session renewal");
+
+    async function pay(event,pi,extra={},expected=200,signing=secret){
+      const body=JSON.stringify({id:event,type:"checkout.session.completed",livemode:live,
+        data:{object:{...session,status:"complete",payment_status:"paid",payment_intent:pi}},...extra});
       const t=Math.floor(Date.now()/1000);
-      const sig=createHmac("sha256",secret).update(t+"."+body).digest("hex");
+      const sig=createHmac("sha256",signing).update(t+"."+body).digest("hex");
       const res=await webhook(new Request(origin+"/api/webhooks/stripe",{method:"POST",body,
         headers:{"stripe-signature":"t="+t+",v1="+sig,"content-type":"application/json"}}));
-      assert.equal(res.status,200);
+      assert.equal(res.status,expected);
     }
+    await pay("evt_wrong","pi_wrong",{livemode:!live},400);
+    await pay("evt_wrong","pi_wrong",{account:"acct_wrong"},400);
+    await pay("evt_wrong","pi_wrong",{},400,"whsec_other");
+    assert.equal((await read()).canCheckout,true);
     // Branch from this same synthetic order, undoing only the in-container test fixtures.
     child.stdin.write("begin; update amuhon_orders set checkout_attempt_seq=2;\n");
     assert.equal((await read()).resumeState,"unknown");
@@ -184,6 +238,20 @@ export async function integration(dockerArgs,fixture){
     await pay("evt_first","pi_first");
     assert.equal((await read()).status,"paid");
     assert.equal((await start()).alreadyPaid,true);
+    const reviewEvent={type:"charge.refunded",data:{object:{payment_intent:"pi_first",livemode:live,currency:"jpy",amount_refunded:1480}}};
+    child.stdin.write("begin;\n");
+    await pay("evt_refund",null,{...reviewEvent,account:"acct_other"},400);
+    await pay("evt_refund",null,{...reviewEvent,data:{object:{...reviewEvent.data.object,livemode:!live}}},400);
+    identity="acct_wrong";
+    await pay("evt_refund",null,reviewEvent,503);
+    identity=account;
+    assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),0);
+    await pay("evt_refund",null,reviewEvent);
+    await pay("evt_refund",null,reviewEvent);
+    assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),1);
+    assert.equal((await admin("attention")).canDownloadAssets,false);
+    child.stdin.write("rollback;\n");
+    console.log("PASS "+mode+" mock environment, signature, account, refund hold and duplicate");
     const paid=await admin("paid");
     assert.equal(paid.canDownloadAssets,true);
     assert.equal(paid.paidNotification.state,"queued");

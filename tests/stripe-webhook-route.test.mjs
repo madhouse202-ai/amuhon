@@ -121,39 +121,13 @@ test("paid webhook atomically applies payment, verifies durable outbox, and neve
   assert.doesNotMatch(await response.text(), /service-role-test-only|whsec_/);
 });
 
-test("live-mode paid webhook uses live-bound payment validation and verifies the outbox", async () => {
-  const event = paidEvent({
-    id: "cs_live_abc123",
-    livemode: true,
-    payment_intent: "pi_liveABC123",
-  });
-  event.livemode = true;
-  const calls = [];
-  let paymentArgs;
-  const webhookSecret = "whsec_test_live-mode-only";
-  const response = await invoke(event, {
-    mode: "live",
-    stripeKey: "sk_live_mock-only-key",
-    webhookSecret,
-    mockFetch: async (input, init) => {
-      const name = String(input).split("/rpc/").at(-1);
-      calls.push(name);
-      if (name === "apply_amuhon_stripe_checkout_paid_v2") {
-        paymentArgs = JSON.parse(String(init.body));
-        return Response.json({ state: "paid", orderId: ORDER_ID, livemode: true });
-      }
-      if (name === "get_amuhon_order_paid_notification_webhook_status_v1") {
-        return Response.json({ state: "suppressed", customerState: "suppressed" });
-      }
-      assert.fail(`unexpected RPC: ${name}`);
-    },
-  });
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(calls, ["apply_amuhon_stripe_checkout_paid_v2", "get_amuhon_order_paid_notification_webhook_status_v1"]);
-  assert.equal(paymentArgs.p_session_id, "cs_live_abc123");
-  assert.equal(paymentArgs.p_payment_intent_id, "pi_liveABC123");
-  assert.equal(paymentArgs.p_livemode, true);
+test("legacy live key and signing secret alone cannot enable production",async()=>{
+  const event=paidEvent({id:"cs_live_abc123",livemode:true});
+  event.livemode=true;
+  let calls=0;
+  const res=await invoke(event,{mode:"live",mockFetch:async()=>{calls++;throw Error("unexpected fetch");}});
+  assert.equal(res.status,503);
+  assert.equal(calls,0);
 });
 
 test("future paid rows in enabled or disabled state are acknowledged after both outboxes verify", async () => {
@@ -261,11 +235,17 @@ test("signed sandbox adjustment events request review without altering payment",
     process.env[key] = "1";
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
+  const previous = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  process.env.STRIPE_CHECKOUT_ACCOUNT_ID="acct_fixture";
+  t.after(()=>{if(previous===undefined) delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;else process.env.STRIPE_CHECKOUT_ACCOUNT_ID=previous;});
   for (const type of ["charge.refunded","refund.failed","charge.dispute.created"]) {
     const event = { ...paidEvent({amount_refunded: 400, amount: 500}), type };
     let calls = 0;
     const response = await invoke(event, {mockFetch: async (url, init) => {
+      if(String(url).endsWith("/amuhon_check_payment_environment"))return Response.json({matched:true});
+      if(String(url).endsWith("/v1/account")) return Response.json({object:"account",id:"acct_fixture"});
       assert.ok(String(url).endsWith("/rpc/record_amuhon_payment_review"));
+      assert.equal(JSON.parse(init.body).p_account_id,"acct_fixture");
       assert.equal(JSON.parse(init.body).p_yen, type === "charge.refunded" ? 400 : 500);
       calls++;
       return Response.json({held:true});

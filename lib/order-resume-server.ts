@@ -1,5 +1,5 @@
-import {callOrderRpc, type SupabaseServerConfig} from "./order-checkout-server.ts";
-import {getStripeServerConfig, isCheckoutSessionIdForMode} from "./stripe-mode.ts";
+import {callOrderRpc, paymentEnvironmentMatches, type SupabaseServerConfig} from "./order-checkout-server.ts";
+import {getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode} from "./stripe-mode.ts";
 import {paymentEvidence} from "./stripe-paid-evidence.ts";
 
 export async function readStripeObject(path: string, secretKey: string) {
@@ -22,15 +22,16 @@ const unknown:Result={state:"unknown"};
 
 // Never send this server-only snapshot or Stripe identifiers to the browser.
 export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:string,allowReconcile:boolean):Promise<Result> {
+  const stripe=getStripeServerConfig();
+  const account=paymentAccount();
+  if(!stripe || !await paymentEnvironmentMatches(db,account,stripe.livemode)) return unknown;
   const result=await callOrderRpc(db,"amuhon_resume_context",owner);
   const ctx=result.data;
   if(!result.ok || !ctx) return unknown;
   const state=ctx.state;
   if(state==="paid" || state==="review" || state==="ready" || state==="legacy")
     return {state,paid:ctx.paid===true};
-  const stripe=getStripeServerConfig();
-  const account=process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
-  if(state!=="tracked" || !stripe || stripe.mode!=="test" || stripe.livemode ||
+  if(state!=="tracked" ||
      !account || !/^acct_[A-Za-z0-9]+$/.test(account) || ctx.orderId!==owner.p_order_id ||
      ctx.digest!==digest || typeof ctx.price!=="string" || !Number.isSafeInteger(ctx.amount) ||
      !Array.isArray(ctx.history) || !ctx.history.length) return unknown;
@@ -48,11 +49,11 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
       // Only the same idempotent reservation may be recovered here.
       return a.retryUntil>now && a.count<3 && !a.intent ? {state:"ready"} : unknown;
     }
-    if(!isCheckoutSessionIdForMode(a.session,"test") || (last && a.state!=="session")) return unknown;
+    if(!isCheckoutSessionIdForMode(a.session,stripe.mode) || (last && a.state!=="session")) return unknown;
     const s=await get("checkout/sessions/"+a.session);
     const matches=(m:unknown)=>record(m) && m.order_id===ctx.orderId && m.checkout_attempt_id===a.id &&
       m.edition_digest===digest && m.pricing_version===ctx.price;
-    if(!s || s.id!==a.session || s.object!=="checkout.session" || s.mode!=="payment" || s.livemode!==false ||
+    if(!s || s.id!==a.session || s.object!=="checkout.session" || s.mode!=="payment" || s.livemode!==stripe.livemode ||
        s.client_reference_id!==ctx.orderId || !matches(s.metadata) || s.expires_at!==a.expiry ||
        s.amount_total!==ctx.amount || s.currency!=="jpy" || (a.intent!==null && a.intent!==s.payment_intent) ||
        (s.payment_intent!==null && (typeof s.payment_intent!=="string" || !/^pi_[A-Za-z0-9]+$/.test(s.payment_intent))))
@@ -61,7 +62,7 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
       if(!allowReconcile) return {state:"pending"};
       const applied=await callOrderRpc(db,"reconcile_amuhon_stripe_checkout_paid_v1",{
         ...owner,p_checkout_attempt_id:a.id,p_session_id:a.session,p_session_expires_at_epoch:a.expiry,
-        p_amount_total:s.amount_total,p_currency:s.currency,p_payment_intent_id:s.payment_intent,p_livemode:false,
+        p_amount_total:s.amount_total,p_currency:s.currency,p_payment_intent_id:s.payment_intent,p_livemode:stripe.livemode,
         ...await paymentEvidence(s,stripe.secretKey),
       });
       if(!applied.ok || applied.data?.orderId!==ctx.orderId) return unknown;
@@ -72,7 +73,7 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
     if(s.status==="complete") return {state:"pending"};
     if(s.payment_intent!==null) {
       const p=await get("payment_intents/"+s.payment_intent);
-      if(!p || p.object!=="payment_intent" || p.id!==s.payment_intent || p.livemode!==false ||
+      if(!p || p.object!=="payment_intent" || p.id!==s.payment_intent || p.livemode!==stripe.livemode ||
         p.amount!==ctx.amount || p.currency!=="jpy" || !matches(p.metadata)) return unknown;
       if(p.status==="processing" || p.status==="requires_capture" || p.status==="succeeded") return {state:"pending"};
       if(p.amount_received!==0 || (s.status==="expired" ? p.status!=="canceled" :

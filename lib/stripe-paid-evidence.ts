@@ -1,9 +1,10 @@
+import { paymentAccount } from "./stripe-mode.ts";
 // Both callers have already authenticated the Session and validated the intent ID.
 // Legacy sessions lack edition metadata. SQL independently requires proof for v3.
 export async function paymentEvidence(session: Record<string, unknown>, key: string, eventAccount?: unknown) {
   const meta = session.metadata as Record<string, unknown>;
   if (meta.edition_digest === undefined && meta.pricing_version === undefined) return {};
-  const account = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  const account = paymentAccount();
   if (!account || !/^acct_[A-Za-z0-9]+$/.test(account)) throw Error("ACCOUNT_UNCONFIGURED");
   const get = async (path: string) => {
     const response = await fetch("https://api.stripe.com/v1/" + path, {

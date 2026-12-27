@@ -9,7 +9,7 @@ import {
   quoteOrderPrice,
 } from "../../../../../lib/order-pricing.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
-import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
+import { getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { checkoutRecordExceptionCode, checkoutRecordFailureCode } from "../../../../../lib/order-checkout-diagnostics.ts";
 import { isTrustedStripeCheckoutUrl, parseTrustedStripeCheckoutHosts, validateCheckoutSessionResponse } from "../../../../../lib/stripe-checkout-session-validation.ts";
 import { isLegacyBuyerAssetFlowEnabled, preprintEnabled } from "../../../../../lib/order-production-gate.ts";
@@ -104,7 +104,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let digest = "";
   try {
     if (preprint) {
-      if (stripe.livemode || stripe.mode !== "test") return fail("決済環境が一致しません。", 503);
+      if (!paymentAccount()) return fail("決済環境が一致しません。", 503);
       const proof = await callOrderRpc(supabase, "amuhon_preprint_status", { p_order_id: orderId, p_upload_token_hash: tokenHash });
       if (!proof.ok || proof.data?.state !== "ready" || proof.data.deliveryConfirmed !== true) return fail("印刷データを確認できません。", 409);
       if (typeof proof.data.digest !== "string" || !/^[a-f0-9]{64}$/.test(proof.data.digest)) return fail("注文版を確認できません。", 409);
@@ -169,7 +169,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const trustedHosts = allowlist.hosts;
 
   let begin: Awaited<ReturnType<typeof callOrderRpc>>;
-  const account = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  const account = paymentAccount();
   const owner = { p_order_id: orderId, p_upload_token_hash: tokenHash };
   const start = { ...owner, p_checkout_attempt_id: randomUUID(), p_livemode: stripe.livemode };
   let legacyResume = false;
@@ -190,7 +190,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         const prior = await callOrderRpc(supabase,"get_amuhon_order_payment_reconciliation_v1",owner);
         const old = prior.data;
         if (!prior.ok || !old || old.status !== "ready_for_payment" || old.orderId !== orderId ||
-            old.livemode !== false || old.filesVerified !== true || old.priceConsistent !== true ||
+            stripe.livemode || old.livemode !== false || old.filesVerified !== true || old.priceConsistent !== true ||
             !isCheckoutSessionIdForMode(old.sessionId,"test") || typeof old.attemptId !== "string" ||
             !UUID_PATTERN.test(old.attemptId) || typeof old.sessionExpiresAtEpoch !== "number" ||
             old.sessionExpiresAtEpoch <= Date.now()/1000) return fail("以前の決済状況を確認してください。",409);
@@ -223,7 +223,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (preprint) {
     const b = begin.data;
     const price = b.pricingVersion;
-    if (b.orderId !== orderId || b.livemode !== false || b.currency !== "JPY" ||
+    if (b.orderId !== orderId || b.livemode !== stripe.livemode || b.currency !== "JPY" ||
         typeof b.attemptId !== "string" || !UUID_PATTERN.test(b.attemptId) ||
         typeof b.pageCount !== "number" || !Number.isSafeInteger(b.amountYen) ||
         (price !== CURRENT_ORDER_PRICE_VERSION && price !== LEGACY_ORDER_PRICE_VERSION) ||
@@ -240,7 +240,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         if (!current || current.id !== b.sessionId || current.url !== b.checkoutUrl ||
             current.expires_at !== b.expiresAtEpoch || current.payment_status !== "unpaid" ||
             (!legacyResume && !matchesEdition(current,digest,price)) ||
-            validateCheckoutSessionResponse(current,{mode:stripe.mode,livemode:false,orderId,
+            validateCheckoutSessionResponse(current,{mode:stripe.mode,livemode:stripe.livemode,orderId,
               attemptId:b.attemptId,amountYen:Number(b.amountYen),expiresAt:Number(b.expiresAtEpoch),
               nowEpochSeconds:Math.floor(Date.now()/1000)},trustedHosts).length)
           return fail("決済画面の状態が変わりました。注文状況を確認してください。",409);
@@ -321,7 +321,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const until = typeof grant?.dispatchUntil === "string" ? Date.parse(grant.dispatchUntil) : NaN;
       const now = Date.now();
       if (!claim.ok || !grant || grant.state !== "create_session" || grant.idempotencyKey !== expectedKey ||
-          grant.orderId !== orderId || grant.attemptId !== attemptId || grant.livemode !== false ||
+          grant.orderId !== orderId || grant.attemptId !== attemptId || grant.livemode !== stripe.livemode ||
           grant.editionDigest !== digest || grant.requestVersion !== 3 || grant.pricingVersion !== pricingVersion ||
           grant.amountYen !== amountYen || grant.currency !== "JPY" || grant.pageCount !== pageCount ||
           grant.expiresAtEpoch !== expiresAt || grant.attemptStartedAt !== begin.data.attemptStartedAt ||
@@ -404,7 +404,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return Response.json({ alreadyPaid: true }, { headers: { "Cache-Control": "no-store" } });
     }
     if (preprint && (recorded.data?.sessionId !== sessionId || recorded.data.checkoutUrl !== checkoutUrl ||
-        recorded.data.livemode !== false)) return fail("注文への決済記録を確認できません。",503);
+        recorded.data.livemode !== stripe.livemode)) return fail("注文への決済記録を確認できません。",503);
   } catch (error) {
     console.error("[checkout] CHECKOUT_SESSION_RECORD_FAILED", checkoutRecordExceptionCode(error));
     return fail("決済画面は作成されましたが、注文への記録を確認できませんでした。注文状況を確認してください。", 503);

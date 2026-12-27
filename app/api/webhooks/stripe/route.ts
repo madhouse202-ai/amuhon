@@ -1,8 +1,10 @@
 import { paymentEvidence } from "../../../../lib/stripe-paid-evidence.ts";
+import { paymentEnvironmentMatches } from "../../../../lib/order-checkout-server.ts";
+import { readStripeObject } from "../../../../lib/order-resume-server.ts";
 import { preprintEnabled } from "../../../../lib/order-production-gate.ts";
 import { verifyStripeWebhookSignature } from "../../../../lib/stripe-webhook-signature.ts";
 import { callOrderRpc, getSupabaseServerConfig } from "../../../../lib/order-checkout-server.ts";
-import { getStripeServerConfig, isCheckoutSessionIdForMode } from "../../../../lib/stripe-mode.ts";
+import { getStripeServerConfig, paymentAccount, paymentSigningSecret, isCheckoutSessionIdForMode } from "../../../../lib/stripe-mode.ts";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,7 +68,7 @@ function isUuid(value: unknown): value is string {
 export async function POST(request: Request) {
   if (!request.headers.get("content-type")?.toLowerCase().startsWith("application/json")) return fail(415);
   const stripe = getStripeServerConfig();
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const webhookSecret = paymentSigningSecret();
   if (!stripe || !webhookSecret || !webhookSecret.startsWith("whsec_")) return fail(503);
   const rawBody = await readLimitedBody(request);
   if (!rawBody || !verifyStripeWebhookSignature(rawBody, request.headers.get("stripe-signature"), webhookSecret)) return fail(400);
@@ -80,17 +82,24 @@ export async function POST(request: Request) {
     return fail(400);
   }
   if (typeof event.id !== "string" || !/^evt_[A-Za-z0-9]+$/.test(event.id) || event.livemode !== stripe.livemode) return fail(400);
-  if (preprintEnabled() && !stripe.livemode && typeof event.type === "string" &&
+  if (event.account !== undefined && (!paymentAccount() || event.account !== paymentAccount())) return fail(400);
+  if (preprintEnabled()) {
+    const config = getSupabaseServerConfig();
+    if (!config || !await paymentEnvironmentMatches(config,paymentAccount(),stripe.livemode)) return fail(503);
+  }
+  if (preprintEnabled() && typeof event.type === "string" &&
       ["charge.refunded", "refund.failed", "charge.dispute.created"].includes(event.type)) {
     const obj = (event.data as { object?: Record<string, unknown> })?.object;
     const yen = event.type === "charge.refunded" ? obj?.amount_refunded : obj?.amount;
-    if (!obj || obj.livemode !== false || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||
+    if (!obj || obj.livemode !== stripe.livemode || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||
         !/^pi_[A-Za-z0-9]+$/.test(obj.payment_intent) || typeof yen !== "number" || !Number.isSafeInteger(yen) || yen <= 0) return fail(400);
     const db = getSupabaseServerConfig();
     if (!db) return fail(503);
     try {
+      const identity = await readStripeObject("account",stripe.secretKey);
+      if (identity?.object !== "account" || identity.id !== paymentAccount()) return fail(503);
       const result = await callOrderRpc(db, "record_amuhon_payment_review", {
-        p_event: event.id, p_kind: event.type, p_intent: obj.payment_intent, p_yen: yen, p_live: false,
+        p_event: event.id, p_kind: event.type, p_intent: obj.payment_intent, p_yen: yen, p_live: stripe.livemode, p_account_id: paymentAccount(),
       });
       if (!result.ok || result.data?.held !== true) return fail(503);
       return Response.json({received:true});
