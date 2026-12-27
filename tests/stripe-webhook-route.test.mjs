@@ -238,7 +238,7 @@ test("signed sandbox adjustment events request review without altering payment",
   const previous = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
   process.env.STRIPE_CHECKOUT_ACCOUNT_ID="acct_fixture";
   t.after(()=>{if(previous===undefined) delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;else process.env.STRIPE_CHECKOUT_ACCOUNT_ID=previous;});
-  for (const type of ["charge.refunded","refund.failed","charge.dispute.created"]) {
+  for (const type of ["charge.dispute.created"]) {
     const event = { ...paidEvent({amount_refunded: 400, amount: 500}), type };
     let calls = 0;
     const response = await invoke(event, {mockFetch: async (url, init) => {

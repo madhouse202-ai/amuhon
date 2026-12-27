@@ -223,19 +223,27 @@ export async function integration(dockerArgs,fixture){
     assert.notEqual((await start()).checkoutUrl,first.checkoutUrl);
     assert.equal(posts,2);
     assert.equal(await query("(select count(*) from amuhon_checkout_attempts where livemode="+live+")"),2);
-    if (process.argv[2].startsWith("--refund-check")) {
+    if (process.argv[2].startsWith("--refund-")) {
       child.stdin.write("commit;\n");
       const primary=session;
       await pay("evt_primary","pi_first");
       const {exerciseRefunds,checkPrimary}=await import("./refund-check.mjs");
-      await checkPrimary({id,account,live,primary,query,rpc,child,admin});
+      const events=process.argv[2].startsWith("--refund-events");
+      if (!events) await checkPrimary({id,account,live,primary,query,rpc,child,admin});
+      else {
+        const {refundEvents}=await import("./refund-events.mjs");
+        await refundEvents({id,account,live,primary,query,child,admin,pay,ctx,origin,adminId,start,rpc});
+      }
       session={...originalSession,expires_at:originalSession.expires_at-7200};
       await pay("evt_lateextra","pi_second");
       const excess=session;
       session=primary;
       assert.equal((await admin("attention")).paymentState,"multiple");
       assert.equal((await invokeHold({reason:"duplicate",intent:"pi_second",yen:1480})).status,200);
-      await exerciseRefunds({id,account,live,primary,excess,query,rpc,child,admin});
+      if (events) {
+        const {refundEvents}=await import("./refund-events.mjs");
+        await refundEvents({id,account,live,primary,excess,query,child,admin,pay,ctx,origin,adminId,start,rpc});
+      } else await exerciseRefunds({id,account,live,primary,excess,query,rpc,child,admin});
       return;
     }
     child.stdin.write("rollback;\n");
@@ -275,7 +283,7 @@ export async function integration(dockerArgs,fixture){
     await pay("evt_first","pi_first");
     assert.equal((await read()).status,"paid");
     assert.equal((await start()).alreadyPaid,true);
-    const reviewEvent={type:"charge.refunded",data:{object:{payment_intent:"pi_first",livemode:live,currency:"jpy",amount_refunded:1480}}};
+    const reviewEvent={type:"charge.dispute.created",data:{object:{payment_intent:"pi_first",livemode:live,currency:"jpy",amount:1480}}};
     child.stdin.write("begin;\n");
     await pay("evt_refund",null,{...reviewEvent,account:"acct_other"},400);
     await pay("evt_refund",null,{...reviewEvent,data:{object:{...reviewEvent.data.object,livemode:!live}}},400);
@@ -288,7 +296,7 @@ export async function integration(dockerArgs,fixture){
     assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),1);
     assert.equal((await admin("attention")).canDownloadAssets,false);
     child.stdin.write("rollback;\n");
-    console.log("PASS "+mode+" mock environment, signature, account, refund hold and duplicate");
+    console.log("PASS "+mode+" mock environment, signature, account, dispute hold and duplicate");
     const paid=await admin("paid");
     assert.equal(paid.canDownloadAssets,true);
     assert.equal(paid.paidNotification.state,"queued");

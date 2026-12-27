@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { reconcileRefunds } from "../lib/refund-reconciliation.ts";
 
 const first="pi_first",second="pi_second";
-function makeSnapshot({account,live,primary,excess},intent,items) {
+export function makeSnapshot({account,live,primary,excess},intent,items) {
     const s=intent===first?primary:excess;
     const charge=intent===first?"ch_first":"ch_second";
     return {

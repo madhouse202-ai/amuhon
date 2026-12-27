@@ -9,7 +9,14 @@ const holdReasons = {
   delivery:"配送の問題", unknown:"対象・理由を確認中",
 };
 
+const refundLabels: Record<string,string> = {
+  reading:"照合中", unknown:"照合不能", mismatch:"不一致", superseded:"再照合中",
+  full:"全額返金", partial:"一部返金", pending:"処理中", requires_action:"要対応",
+  succeeded:"返金成功", failed:"失敗・取消あり", canceled:"取消し",
+};
 type AdminOrderDetail = {
+  refundChecks?: Array<{intent:string;result:string;role:string|null;total:number|null;at:string;
+    items:Array<{id:string;amount:number;status:string}>}>;
   refundHold?: {reason:keyof typeof holdReasons; startedAt:string; fulfillmentAtStart:string; intent:string|null; plannedYen:number|null} | null;
   id: string;
   orderNumber: string;
@@ -137,6 +144,23 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
     } finally { setBusy(false); }
   }
 
+  const [checkMessage,setCheckMessage]=useState("");
+  async function checkRefunds() {
+    if (busy) return;
+    setBusy(true);
+    setCheckMessage("返金状況を照合中です。");
+    try {
+      const response=await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/refund-check`,{
+        method:"POST", credentials:"same-origin",cache:"no-store",
+      });
+      await load();
+      if (!response.ok) throw Error();
+      setCheckMessage("登録済みの決済を照合しました。返金操作や保留解除は行っていません。");
+    } catch {
+      setCheckMessage("結果を確定できません。入稿・発送・再決済を停止し、保留状態とStripeの記録を確認してください。");
+    } finally {setBusy(false);}
+  }
+
   async function markSubmitted() {
     if (busy || !order) return;
     setBusy(true);
@@ -177,10 +201,22 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">決済試行と入金記録</h2>
         <p className="mt-2 break-all text-sm">注文ID {order.id}</p>
+        <div className="my-3 grid gap-2">
+          <h3 className="font-semibold">返金の照合</h3>
+          {!order.refundChecks?.length && <p>照合記録なし（返金の有無は未確認）</p>}
+          {order.refundChecks?.map(check=><div key={check.intent} className="break-all text-sm">
+            <p>{check.role==="primary"?"正規入金":check.role==="excess"?"余剰入金":"帰属未確定"}　{check.intent}</p>
+            <p>{new Date(check.at).toLocaleString("ja-JP")}　{refundLabels[check.result] ?? "要確認"}
+              {check.total!==null && " ／ 返金成功額 "+check.total+"円"}</p>
+            {check.items.map(row=><p key={row.id}>{row.id}　{row.amount}円　{refundLabels[row.status] ?? "要確認"}</p>)}
+          </div>)}
+          <button className="w-fit rounded border p-2 disabled:opacity-50" disabled={busy} onClick={checkRefunds}>Stripeの返金状況を再照合</button>
+          <p className="text-sm" role="status">{checkMessage || "返金を検知した場合や照合できない場合は注文を保留します。"}</p>
+        </div>
         {order.refundHold ? <div role="status" className="my-3 rounded bg-amber-50 p-3">
           返金確認のため保留中（{holdReasons[order.refundHold.reason]}） {new Date(order.refundHold.startedAt).toLocaleString("ja-JP")}
           <p>対象候補 {order.refundHold.intent ?? "未特定"} ／ 予定額 {order.refundHold.plannedYen ? order.refundHold.plannedYen+"円" : "未定"}</p>
-          <p>返金は実行していません。既存の決済画面と製本業者への依頼状況を確認してください。</p>
+          <p>この保留操作では返金されません。既存の決済画面と製本業者への依頼状況を確認してください。</p>
           {order.refundHold.fulfillmentAtStart !== "not_submitted" && <strong>保留前に製本作業が進んでいる可能性があります。業者に確認してください。</strong>}
         </div> : (order.paymentStatus==="paid" || !!order.paymentHistory?.length) &&
           <form className="my-3 grid gap-2" onSubmit={startHold}>

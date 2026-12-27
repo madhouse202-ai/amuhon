@@ -1,3 +1,4 @@
+import { checkRefundEvents, refundEvents, refundReference } from "../../../../lib/refund-events.ts";
 import { paymentEvidence } from "../../../../lib/stripe-paid-evidence.ts";
 import { paymentEnvironmentMatches } from "../../../../lib/order-checkout-server.ts";
 import { readStripeObject } from "../../../../lib/order-resume-server.ts";
@@ -87,10 +88,18 @@ export async function POST(request: Request) {
     const config = getSupabaseServerConfig();
     if (!config || !await paymentEnvironmentMatches(config,paymentAccount(),stripe.livemode)) return fail(503);
   }
-  if (preprintEnabled() && typeof event.type === "string" &&
-      ["charge.refunded", "refund.failed", "charge.dispute.created"].includes(event.type)) {
+  if (typeof event.type==="string" && refundEvents.includes(event.type)) {
+    if (!preprintEnabled()) return fail(503);
+    const ref=refundReference(event,stripe.livemode);
+    if (!ref) return fail(400);
+    try {
+      if (!await checkRefundEvents(null,ref)) return fail(503);
+      return Response.json({received:true});
+    } catch { return fail(503); }
+  }
+  if (preprintEnabled() && event.type === "charge.dispute.created") {
     const obj = (event.data as { object?: Record<string, unknown> })?.object;
-    const yen = event.type === "charge.refunded" ? obj?.amount_refunded : obj?.amount;
+    const yen = obj?.amount;
     if (!obj || obj.livemode !== stripe.livemode || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||
         !/^pi_[A-Za-z0-9]+$/.test(obj.payment_intent) || typeof yen !== "number" || !Number.isSafeInteger(yen) || yen <= 0) return fail(400);
     const db = getSupabaseServerConfig();

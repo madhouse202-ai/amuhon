@@ -32,7 +32,7 @@ function retentionFixture() {
 }
 const attempts=process.argv[2]==="--checkout-attempts";
 const resume=process.argv[2]==="--resume";
-const phase3=["--phase3","--phase3-live","--refund-check","--refund-check-live"].includes(process.argv[2]);
+const phase3=["--phase3","--phase3-live","--refund-check","--refund-check-live","--refund-events","--refund-events-live"].includes(process.argv[2]);
 const admin=phase3 || process.argv[2]==="--admin-payments";
 const link=admin || resume || process.argv[2]==="--payment-link";
 const inventory=payments || process.argv[2]==="--retention";
@@ -44,7 +44,7 @@ function paymentFixture() {
     sql("20261226000300"),sql("20261226000400"),
     link ? (phase3?"":helpers.slice(helpers.indexOf("create function dispatch"),helpers.indexOf("create table claims")))+
       (admin ? [sql("20261216000100","create or replace function public.get_amuhon_admin_order_detail","commit;"),
-        sql("20261226000500"),sql("20261226000600"),phase3?[sql("20261226000700"),sql("20261226000800"),sql("20261226000900")].join("\n"):readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
+        sql("20261226000500"),sql("20261226000600"),phase3?[sql("20261226000700"),sql("20261226000800"),sql("20261226000900"),sql("20261226001000")].join("\n"):readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
        resume ? sql("20261226000500")+"\n"+readFileSync("tests/checkout-resume.sql","utf8") :
         readFileSync("tests/payment-link.sql","utf8")) : retentionFixture(),
   ].join("\n");
