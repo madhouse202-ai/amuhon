@@ -18,7 +18,7 @@ function request(action, authenticated=true) {
   return new Request(origin+"/api/orders/"+id+"/preprint",{
     method:"POST",headers:{origin,"content-type":"application/json",
       ...(authenticated ? {cookie:"amuhon_order_upload_"+id+"="+"x".repeat(43)} : {})},
-    body:JSON.stringify({action}),
+    body:JSON.stringify({action,digest:"d".repeat(64)}),
   });
 }
 function config(t) {
@@ -47,10 +47,10 @@ test("recover lost response, reload same edition, retire only on change",async t
   save();
   const {digest}=await currentEdition();
   const attempts=[];
-  let retired=0;
+  let retired=0,paidState;
   t.mock.method(globalThis,"fetch",async (url,init)=>{
-    if(url.endsWith("/status"))return Response.json({digest,canCheckout:true,filesVerified:true,deliveryConfirmed:true});
-    if(url.endsWith("/preprint")){retired++;return Response.json({retired:true});}
+    if(url.endsWith("/status"))return Response.json({digest,canCheckout:true,filesVerified:true,deliveryConfirmed:true,...paidState});
+    if(url.endsWith("/preprint")){retired++;return Response.json({retired:true,replacementKey:randomUUID()});}
     attempts.push(JSON.parse(init.body));
     if(attempts.length===1)throw Error("lost response");
     return Response.json({order:{id:retired ? randomUUID() : id}});
@@ -69,8 +69,17 @@ test("recover lost response, reload same edition, retire only on change",async t
   await assert.rejects(startOrResume(book));
   save();
   await assert.rejects(checkCurrentEdition(id));
+  paidState={status:"paid",resumeState:"paid",previouslyPaid:false};
+  await assert.rejects(startOrResume(book));
+  assert.equal(retired,0);
+  assert.equal(attempts.length,2);
+  paidState=undefined;
   assert.notEqual((await startOrResume(book)).id,id);
   assert.equal(retired,1);
+  paidState={status:"paid",resumeState:"paid",previouslyPaid:true};
+  await startOrResume(book);
+  assert.equal(retired,1);
+  assert.equal(attempts.at(-1).previousOrderId,undefined);
 });
 
 test("resume status authenticates owner, reconciles older payments and never offers a second payment",async t=>{
@@ -125,29 +134,76 @@ test("resume status authenticates owner, reconciles older payments and never off
   assert.ok(applied.every(r=>r.p_evidence.verified));
 });
 
-test("no retire without cookie, no expiry for a paid or mismatched Stripe session",async t=>{
+test("replacement recovers after cancellation and registration responses are lost",async t=>{
+  for(const key of ["localStorage","sessionStorage"]){
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{value:storage(),configurable:true});
+    t.after(()=>{if(old)Object.defineProperty(globalThis,key,old);else delete globalThis[key];});
+  }
+  const book={...defaultBookData,works:[{id:"1",title:"合成",author:"試験",cardUrl:"a",textUrl:"b",xhtmlUrl:"c"}]};
+  localStorage.setItem("amuhon-book",JSON.stringify(book));
+  localStorage.setItem("amuhon-preprint-id",id);
+  sessionStorage.setItem("amuhon-cover-page-count",JSON.stringify({worksKey:bookLayoutKey(book),
+    coverKey:JSON.stringify([book.coverStyle,book.coverColor]),bodyPdfPageCount:24,sourceHashes:["a".repeat(64)]}));
+  const {digest}=await currentEdition();
+  const key=randomUUID(), next=randomUUID(), created=[];
+  let cancelled=false;
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    if(url.endsWith("/status")){
+      if(url.includes(next))return Response.json({digest});
+      if(!cancelled)return Response.json({digest:"b".repeat(64),status:"preparing"});
+      return Response.json({preparation:"retired",replacementDigest:digest,replacementKey:key});
+    }
+    if(url.endsWith("/preprint")){
+      cancelled=true;
+      throw Error("lost cancellation response");
+    }
+    created.push(JSON.parse(init.body));
+    if(created.length===1)throw Error("lost registration response");
+    return Response.json({order:{id:next}});
+  });
+  await assert.rejects(startOrResume(book));
+  sessionStorage.removeItem("amuhon-cover-page-count");
+  await assert.rejects(startOrResume(book));
+  assert.equal((await startOrResume(book)).id,next);
+  assert.equal((await startOrResume(book)).id,next);
+  assert.deepEqual(created.map(x=>[x.previousOrderId,x.idempotencyKey]),[[id,key],[id,key]]);
+});
+
+test("no retire without cookie, full history and canceled or absent intents",async t=>{
   config(t);
-  const session="cs_test_fixture";
+  const digest="a".repeat(64),price="v1",key=randomUUID();
+  const history=["old","last"].map((name,i)=>({session:"cs_test_"+name,id:randomUUID(),seq:i+1,
+    account:"acct_fixture",state:i?"session":"closed",expiry:i?Math.floor(Date.now()/1000)+600:123,intent:null}));
+  const context={orderId:id,state:"tracked",digest,price,amount:1480,history};
   let mode="paid",expired=0,closed=0;
   t.mock.method(globalThis,"fetch",async (url,init)=>{
     if(url.endsWith("/amuhon_check_payment_environment"))return Response.json({matched:true});
     if(url.endsWith("/account"))return Response.json({object:"account",id:"acct_fixture"});
     if(url.endsWith("/retire_amuhon_preprint")){
-      if(JSON.parse(init.body).p_expired_session===session){closed++;return Response.json({retired:true});}
-      return Response.json({session});
+      const args=JSON.parse(init.body);
+      if(!args.p_snapshot)return Response.json({context});
+      assert.deepEqual(args.p_snapshot,context);
+      assert.deepEqual(args.p_expired.map(p=>p.intent),["pi_old",null]);
+      closed++;
+      return Response.json({retired:true,replacementKey:key});
     }
+    const old=url.endsWith("old"),a=history[old?0:1];
+    const metadata={order_id:id,checkout_attempt_id:a.id,edition_digest:digest,pricing_version:price};
+    if(url.includes("payment_intents/"))return Response.json({object:"payment_intent",id:"pi_old",
+      amount:1480,currency:"jpy",metadata,livemode:false,amount_received:0,status:mode});
     if(init.method==="POST")expired++;
-    return Response.json({id:session,mode:"payment",payment_status:mode==="paid"?"paid":"unpaid",
-      client_reference_id:mode==="other"?"other":id,metadata:{order_id:id},livemode:false,
-      status:init.method==="POST"?"expired":"open"});
+    const paid=old && mode==="paid";
+    return Response.json({id:a.session,object:"checkout.session",mode:"payment",payment_status:paid?"paid":"unpaid",
+      client_reference_id:mode==="other"?"other":id,metadata,livemode:false,
+      amount_total:1480,currency:"jpy",payment_intent:old?"pi_old":null,expires_at:a.expiry,
+      status:paid?"complete":old || expired?"expired":"open",url:"https://checkout.stripe.com/test"});
   });
   const invoke=async auth=>(await POST(request("retire",auth),{params:Promise.resolve({id})})).status;
   assert.equal(await invoke(false),403);
-  assert.equal(await invoke(true),409);
-  mode="other";
-  assert.equal(await invoke(true),409);
+  for(mode of ["paid","processing","unknown","other","requires_capture","succeeded"])assert.equal(await invoke(true),409,mode);
   assert.equal(expired+closed,0);
-  mode="open";
+  mode="canceled";
   assert.equal(await invoke(true),200);
   assert.equal(expired,1);
   assert.equal(closed,1);

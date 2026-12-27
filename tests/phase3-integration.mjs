@@ -143,9 +143,18 @@ export async function integration(dockerArgs,fixture){
       coverKey:JSON.stringify([book.coverStyle,book.coverColor]),sourceHashes:[hash],bodyPdfPageCount:24}));
     const {digest}=await currentEdition();
     const snapshot={...book,productionLayoutVersion:"a6-perfect-binding-2-v2",works:[{...book.works[0],sourceSha256:hash}]};
-    await rpc("prepare_amuhon_preprint",{...owner,p_idempotency_key:randomUUID(),p_customer:{},
+    const draftArgs={...owner,p_idempotency_key:randomUUID(),p_customer:{},
       p_book_snapshot:snapshot,p_declared_body_pdf_page_count:24,p_rate_limit_key_hash:sha(id),p_draft_retention_days:2,
-      p_sources:[{sha256:hash,gzip:"fixture",encoding:"utf-8"}],p_request_digest:digest});
+      p_sources:[{sha256:hash,gzip:"fixture",encoding:"utf-8"}],p_request_digest:digest};
+    await rpc("prepare_amuhon_preprint",draftArgs);
+    if(process.argv[2].startsWith("--replace")){
+      child.stdin.write("begin;\n");
+      const retired=await rpc("retire_amuhon_preprint",{p_order_id:id,p_token:owner.p_upload_token_hash,
+        p_next_digest:digest,p_snapshot:null,p_expired:null});
+      assert.equal(retired.retired,true);
+      assert.equal((await read()).replacementKey,retired.replacementKey);
+      child.stdin.write("rollback;\n");
+    }
     const {leaseId}=await query("claim_amuhon_preprint(600,1)");
     const prefix=id+"/"+leaseId+"/";
     await query("complete_amuhon_preprint("+[id,leaseId,prefix+"body.pdf",prefix+"cover.png",24,
@@ -178,6 +187,11 @@ export async function integration(dockerArgs,fixture){
     assert.equal(session.amount_total,1480);
     assert.equal(session.metadata.edition_digest,digest);
     assert.equal(session.metadata.pricing_version,state.pricingVersion);
+    if(process.argv[2].startsWith("--replace")){
+      const {replacement}=await import("./preprint-replacement.mjs");
+      await replacement({rpc,query,child,request,ctx,read,id,draftArgs,session,container});
+      return;
+    }
     sessionStorage.removeItem("amuhon-cover-page-count");
     assert.equal((await startOrResume(book)).id,id);
     await checkCurrentEdition(id);

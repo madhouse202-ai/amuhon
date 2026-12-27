@@ -21,11 +21,12 @@ type Result={state:"ready"|"open"|"legacy"|"retry"|"pending"|"paid"|"review"|"un
 const unknown:Result={state:"unknown"};
 
 // Never send this server-only snapshot or Stripe identifiers to the browser.
-export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:string,allowReconcile:boolean):Promise<Result> {
+export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:string,allowReconcile:boolean,
+  retirement?:Record<string,unknown>, beforeExpiry?:readonly (string|null)[]):Promise<Result> {
   const stripe=getStripeServerConfig();
   const account=paymentAccount();
   if(!stripe || !await paymentEnvironmentMatches(db,account,stripe.livemode)) return unknown;
-  const result=await callOrderRpc(db,"amuhon_resume_context",owner);
+  const result=retirement ? {ok:true,data:retirement} : await callOrderRpc(db,"amuhon_resume_context",owner);
   const ctx=result.data;
   if(!result.ok || !ctx) return unknown;
   const state=ctx.state;
@@ -39,6 +40,7 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
   const identity=await get("account");
   if(identity?.object!=="account" || identity.id!==account) return unknown;
   const expired=[];
+  const observedIntents:(string|null)[]=[];
   const now=Date.now()/1000;
   for(const [index,a] of ctx.history.entries()) {
     const last=index===ctx.history.length-1;
@@ -50,7 +52,8 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
       return a.retryUntil>now && a.count<3 && !a.intent ? {state:"ready"} : unknown;
     }
     if(!isCheckoutSessionIdForMode(a.session,stripe.mode) || (last && a.state!=="session")) return unknown;
-    const s=await get("checkout/sessions/"+a.session);
+    const path="checkout/sessions/"+a.session;
+    const s=await get(path);
     const matches=(m:unknown)=>record(m) && m.order_id===ctx.orderId && m.checkout_attempt_id===a.id &&
       m.edition_digest===digest && m.pricing_version===ctx.price;
     if(!s || s.id!==a.session || s.object!=="checkout.session" || s.mode!=="payment" || s.livemode!==stripe.livemode ||
@@ -58,6 +61,8 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
        s.amount_total!==ctx.amount || s.currency!=="jpy" || (a.intent!==null && a.intent!==s.payment_intent) ||
        (s.payment_intent!==null && (typeof s.payment_intent!=="string" || !/^pi_[A-Za-z0-9]+$/.test(s.payment_intent))))
       return unknown;
+    if(beforeExpiry && beforeExpiry[index]!==s.payment_intent) return unknown;
+    observedIntents.push(s.payment_intent);
     if(s.payment_status==="paid" && s.status==="complete" && s.payment_intent) {
       if(!allowReconcile) return {state:"pending"};
       const applied=await callOrderRpc(db,"reconcile_amuhon_stripe_checkout_paid_v1",{
@@ -79,8 +84,22 @@ export async function inspectResume(db:SupabaseServerConfig,owner:Owner,digest:s
       if(p.amount_received!==0 || (s.status==="expired" ? p.status!=="canceled" :
         !["requires_payment_method","requires_confirmation"].includes(String(p.status)))) return unknown;
     }
-    if(last && s.status==="open" && a.expiry>now && typeof s.url==="string") return {state:"open"};
-    if(s.status!=="expired" || a.expiry>now || s.recovered_from!=null ||
+    if(last && s.status==="open" && a.expiry>now && typeof s.url==="string") {
+      if(!retirement) return {state:"open"};
+      if(beforeExpiry || s.recovered_from!=null || (s.after_expiration!=null &&
+        (!record(s.after_expiration) || !record(s.after_expiration.recovery) || s.after_expiration.recovery.enabled!==false))) return unknown;
+      // Only expire the verified last Session. Re-read the complete history once.
+      const response=await fetch("https://api.stripe.com/v1/"+path+"/expire",{
+        method:"POST",headers:{Authorization:"Bearer "+stripe.secretKey},cache:"no-store",
+        redirect:"error",signal:AbortSignal.timeout(10000),
+      });
+      if(!response.ok) return unknown;
+      const closed=await response.json();
+      if(closed?.id!==a.session || closed.status!=="expired" || closed.payment_status!=="unpaid" ||
+         closed.payment_intent!==s.payment_intent) return unknown;
+      return inspectResume(db,owner,digest,false,retirement,observedIntents);
+    }
+    if(s.status!=="expired" || (!retirement && a.expiry>now) || s.recovered_from!=null ||
        (s.after_expiration!=null && (!record(s.after_expiration) || !record(s.after_expiration.recovery) ||
          s.after_expiration.recovery.enabled!==false))) return unknown;
     expired.push({session:a.session,expiredUnpaid:true,intent:s.payment_intent,canceledOrAbsent:true});

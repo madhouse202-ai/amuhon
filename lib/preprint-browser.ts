@@ -81,28 +81,40 @@ export async function startOrResume(book: BookData) {
   async function start() {
     if ((await currentEdition()).digest !== digest) throw Error(changed);
     const last = localStorage.getItem(LAST);
+    let replacementKey: string | undefined;
     if (last) {
       const status = await preprintStatus(last);
-      if (status.digest === digest && status.preparation !== "expired") return remember(last);
-      if (restored || status.review || ["unknown","pending","review"].includes(status.resumeState))
+      if (status.preparation==="retired") {
+        if(status.replacementDigest!==digest || !ID.test(status.replacementKey)) throw Error(changed);
+        replacementKey=status.replacementKey;
+      } else if (status.digest === digest && status.preparation !== "expired") return remember(last);
+      else if (restored || status.review || ["unknown","pending","review"].includes(status.resumeState) ||
+        ((status.status==="paid" || status.resumeState==="paid") && status.previouslyPaid!==true))
         throw Error("前の注文を確認中です。再決済せず注文状況をご確認ください。");
-      if (status.status !== "paid") {
-        const closed = await preprintAction(last,"retire");
-        if (!closed.retired) throw Error("前の注文の入金状況をご確認ください。");
+      else if (status.status !== "paid") {
+        // Persist the preview before either response can be lost. Only the DB proves retirement.
+        remember(last);
+        const closed = await preprintAction(last,"retire",{digest});
+        if (closed.retired!==true || !ID.test(closed.replacementKey)) throw Error("前の注文の入金状況をご確認ください。");
+        replacementKey=closed.replacementKey;
       }
     }
-    if (restored) throw Error(changed);
-    let pending = JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
+    if (restored && !replacementKey) throw Error(changed);
+    let pending = replacementKey ? {digest,idempotencyKey:replacementKey} : JSON.parse(sessionStorage.getItem(PENDING) ?? "null");
     if (pending?.digest !== digest) {
       pending = {digest,idempotencyKey:crypto.randomUUID(),resumeSecret:
         Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,"0")).join("")};
       sessionStorage.setItem(PENDING,JSON.stringify(pending));
     }
-    const response = await fetch("/api/orders",{method:"POST",credentials:"same-origin",
+    if(localStorage.getItem(LAST)!==last || (await currentEdition()).digest!==digest) throw Error(changed);
+    const endpoint = replacementKey ? "/api/orders/"+last+"/replacement" : "/api/orders";
+    const response = await fetch(endpoint,{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json"},signal:AbortSignal.timeout(125000),
-      body:JSON.stringify({...selection,idempotencyKey:pending.idempotencyKey,resumeSecret:pending.resumeSecret})});
+      body:JSON.stringify({...selection,idempotencyKey:pending.idempotencyKey,
+        ...(replacementKey ? {previousOrderId:last} : {resumeSecret:pending.resumeSecret})})});
     const result = await response.json();
     if (!response.ok || !ID.test(result.order?.id)) throw Error(result.error ?? "注文情報を保存できませんでした。");
+    if(localStorage.getItem(LAST)!==last && localStorage.getItem(LAST)!==result.order.id) throw Error(changed);
     localStorage.setItem(LAST,result.order.id);
     sessionStorage.removeItem(PENDING);
     return remember(result.order.id);

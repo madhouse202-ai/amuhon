@@ -200,7 +200,7 @@ export default function OrderPage() {
     actionInProgressRef.current=true;
     try {
       if (retryMode === "replace" && edition) {
-        const closed = await preprintAction(edition.id,"retire");
+        const closed = await preprintAction(edition.id,"retire",{digest:edition.digest});
         if (!closed.retired) throw Error();
       }
       setRetryMode(null);

@@ -30,6 +30,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       const proof = await callOrderRpc(config, "amuhon_preprint_status", {p_order_id: id, p_upload_token_hash: hashOrderUploadToken(token)});
       if (!proof.ok) return fail("生成状態を確認できません。", 503);
       if (!proof.data?.state) return fail("注文の版を確認できません。",409);
+      if(proof.data.state==="retired") {
+        return Response.json({preparation:"retired",replacementDigest:proof.data.replacementDigest,
+          replacementKey:proof.data.replacementKey,canCheckout:false,filesVerified:false},
+          {headers:{"Cache-Control":"no-store"}});
+      }
       edition = {digest:proof.data.digest, deliveryConfirmed:proof.data.deliveryConfirmed === true};
       if (proof.data.state !== "ready") {
         // A stale edition must not implicitly retire an order with a payment history.
@@ -66,6 +71,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       title: receipt?.data?.title,
       review: receipt?.data?.review || resume?.state==="review",
       resumeState: resume?.state,
+      // A payment first discovered during this read cannot authorize starting another edition.
+      previouslyPaid: result.data.status==="paid" && resume?.state==="paid",
       status: paid ? "paid" : result.data.status,
       pageCount: result.data.pageCount,
       pricingVersion: result.data.pricingVersion,

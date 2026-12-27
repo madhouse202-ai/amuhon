@@ -75,6 +75,7 @@ const catalogZip = await (async () => {
 
 async function invoke(mockDraftRpc, {
   payload = input,
+  path = "/api/orders", cookie = "",
   rightsApproval = { approved: true, notices: [{ workId: "000015", sourceSha256, conditions: AOZORA_ATTRIBUTION_NOTICE }] },
 } = {}) {
   const originalFetch = globalThis.fetch;
@@ -98,9 +99,9 @@ async function invoke(mockDraftRpc, {
     return mockDraftRpc(url, init, calls);
   };
   try {
-    const response = await POST(new Request("https://app.test/api/orders", {
+    const response = await POST(new Request("https://app.test"+path, {
       method: "POST",
-      headers: { Origin: "https://app.test", "Content-Type": "application/json", "x-real-ip": "192.0.2.20" },
+      headers: { Origin: "https://app.test", "Content-Type": "application/json", "x-real-ip": "192.0.2.20", cookie },
       body: JSON.stringify(payload),
     }));
     return { response, calls };
@@ -323,6 +324,23 @@ test("production-mode preprint accepts a server edition only with matching test 
     process.env[key] = value;
   }
   const payload = { ...input, customer: undefined, sourceHashes: [sourceSha256], resumeSecret: "a".repeat(64) };
+  const previousOrderId=crypto.randomUUID();
+  const replacement={payload:{...payload,previousOrderId,resumeSecret:undefined},path:"/api/orders/"+previousOrderId+"/replacement"};
+  assert.equal((await invoke(()=>assert.fail(),replacement)).response.status,403);
+  const proofs=[];
+  for(let i=0;i<2;i++){
+    const result=await invoke((_url,init)=>{
+      const args=JSON.parse(init.body);
+      assert.equal(args.p_previous_id,previousOrderId);
+      assert.equal(args.p_previous_token,hashOrderUploadToken("x".repeat(43)));
+      proofs.push(args.p_upload_token_hash);
+      return Response.json({id:input.idempotencyKey,status:"draft",createdAt:"2026-12-21T00:00:00Z",
+        created:i===0,uploadTokenAccepted:true});
+    },{...replacement,cookie:"amuhon_order_upload_"+previousOrderId+"="+"x".repeat(43)});
+    assert.equal(result.response.ok,true);
+  }
+  assert.equal(proofs.length,2);
+  assert.equal(proofs[0],proofs[1]);
   const changed = await invoke(async () => assert.fail(), {payload: {...payload, sourceHashes: ["b".repeat(64)]}});
   assert.equal(changed.response.status, 409);
   const { response, calls } = await invoke(async () => Response.json({

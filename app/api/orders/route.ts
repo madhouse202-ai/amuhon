@@ -5,9 +5,9 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 
 import { validateOrderCustomer, type OrderBookSnapshot, type OrderDraftRequest } from "../../../lib/order.ts";
 import { hashOrderUploadToken } from "../../../lib/order-upload-token.ts";
-import { serializeOrderUploadCookie } from "../../../lib/order-upload-cookie.ts";
+import { readOrderUploadCookie, serializeOrderUploadCookie } from "../../../lib/order-upload-cookie.ts";
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
-import { callOrderRpc, getSupabaseServerConfig } from "../../../lib/order-checkout-server.ts";
+import { callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
 import { MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
@@ -152,6 +152,12 @@ export async function POST(request: Request) {
     ? raw.idempotencyKey
     : null;
   const preprint = preprintEnabled();
+  const path = new URL(request.url).pathname;
+  const previous = typeof raw.previousOrderId==="string" ? raw.previousOrderId : "";
+  const previousToken = preprint && isValidOrderId(previous) && path==="/api/orders/"+previous+"/replacement"
+    ? readOrderUploadCookie(request,previous) : null;
+  if ((path.endsWith("/replacement") || raw.previousOrderId!==undefined) && !previousToken)
+    return errorResponse("前の注文を確認できません。",403);
   const { customer, errors } = validateOrderCustomer(raw.customer);
   const bookSelection = parseBookSelection(raw.book);
   const declaredBodyPdfPageCount = safePageCount(raw.declaredBodyPdfPageCount);
@@ -166,7 +172,7 @@ export async function POST(request: Request) {
   if (preprint && (raw.customer !== undefined || !declaredBodyPdfPageCount ||
       !Array.isArray(sourceHashes) || sourceHashes.length !== bookSelection.workIds.length ||
       !sourceHashes.every(hash => typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash)) ||
-      typeof raw.resumeSecret !== "string" || !/^[a-f0-9]{64}$/.test(raw.resumeSecret))) {
+      (!previousToken && (typeof raw.resumeSecret !== "string" || !/^[a-f0-9]{64}$/.test(raw.resumeSecret))))) {
     return errorResponse("完成画面で本文を再確認してください。", 400);
   }
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -268,8 +274,10 @@ export async function POST(request: Request) {
   }
 
   const uploadToken = preprint ? createHmac("sha256", rateLimitSecret)
-    .update("preprint-v1:" + idempotencyKey + ":" + raw.resumeSecret).digest("base64url") : randomBytes(32).toString("base64url");
+    .update(previousToken ? "replacement-v1:"+previous+":"+idempotencyKey+":"+previousToken :
+      "preprint-v1:" + idempotencyKey + ":" + raw.resumeSecret).digest("base64url") : randomBytes(32).toString("base64url");
   const args = {
+    ...(previousToken ? {p_previous_id:previous,p_previous_token:hashOrderUploadToken(previousToken)} : {}),
     p_order_id: randomUUID(),
     p_idempotency_key: requestPayload.idempotencyKey,
     p_customer: preprint ? {} : requestPayload.customer,
@@ -297,6 +305,7 @@ export async function POST(request: Request) {
     const result = await rpcResponse.json().catch(() => null) as Record<string, unknown> | null;
     if (!rpcResponse.ok) {
       const detail = result && typeof result.message === "string" ? result.message : "";
+      if (detail === "RETIREMENT_UNVERIFIED") return errorResponse("前の注文を確認中です。再決済せず注文状況をご確認ください。",409);
       if (detail === "ORDER_RATE_LIMITED") return errorResponse("送信回数が上限に達しました。15分ほど待ってからお試しください。", 429);
       if (detail === "ORDER_FILE_UPLOAD_IN_PROGRESS") return errorResponse("この注文のファイル処理が進行中です。完了後に画面を確認してください。", 409);
       if (detail === "IDEMPOTENCY_KEY_REUSE_MISMATCH") return errorResponse("同じ送信キーで異なる注文情報が送信されました。画面を再読み込みしてやり直してください。", 409);
