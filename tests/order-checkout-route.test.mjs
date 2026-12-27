@@ -725,6 +725,7 @@ function preprintCheckout(t, options={}) {
       switch(url.split("/").at(-1)){
         case "amuhon_preprint_status":return Response.json({state:options.proof??"ready",deliveryConfirmed:true,digest});
         case "amuhon_check_payment_environment":return Response.json({matched:true});
+        case "amuhon_checkout_redirect_allowed":return Response.json({allowed:!options.heldDuringRedirect});
         case "amuhon_resume_context":
           if(options.resume) return Response.json({state:options.resume});
           if(options.legacy) return Response.json({state:"legacy"});
@@ -854,6 +855,11 @@ test("preprint never redirects to a cached open response after payment",async t=
   assert.notEqual((await send()).status,200);
   assert.equal(state.records.length,0);
 });
+test("hold acquired during Stripe request prevents redirect",async t=>{
+  const {send}=preprintCheckout(t,{heldDuringRedirect:true});
+  assert.equal((await send()).status,409);
+});
+
 test("preprint existing legacy session can reopen without dispatch",async t=>{
   const {state,send}=preprintCheckout(t,{legacy:true});
   assert.equal((await send()).status,200);

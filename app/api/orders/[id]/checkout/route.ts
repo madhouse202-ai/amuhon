@@ -172,6 +172,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const account = paymentAccount();
   const owner = { p_order_id: orderId, p_upload_token_hash: tokenHash };
   const start = { ...owner, p_checkout_attempt_id: randomUUID(), p_livemode: stripe.livemode };
+  const redirectIfCurrent = async (url: string, sessionId: string) => {
+    if (preprint) {
+      const check = await callOrderRpc(supabase,"amuhon_checkout_redirect_allowed",{
+        ...owner,p_session_id:sessionId,
+      }).catch(()=>null);
+      if (!check?.ok || check.data?.allowed !== true) return fail("注文状況を確認中です。再決済せず、注文状況をご確認ください。",409);
+    }
+    return checkoutRedirectResponse(url);
+  };
   let legacyResume = false;
   try {
     if (preprint) {
@@ -253,7 +262,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (typeof begin.data.sessionId === "string" &&
         isCheckoutSessionIdForMode(begin.data.sessionId, stripe.mode) && begin.data.livemode === stripe.livemode &&
         isTrustedStripeCheckoutUrl(begin.data.checkoutUrl, trustedHosts)) {
-      return checkoutRedirectResponse(begin.data.checkoutUrl as string);
+      return redirectIfCurrent(begin.data.checkoutUrl as string,begin.data.sessionId);
     }
     return fail("既存の決済画面を安全に確認できませんでした。注文状況を確認してください。", 409);
   }
@@ -410,5 +419,5 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("決済画面は作成されましたが、注文への記録を確認できませんでした。注文状況を確認してください。", 503);
   }
 
-  return checkoutRedirectResponse(checkoutUrl);
+  return redirectIfCurrent(checkoutUrl,sessionId);
 }

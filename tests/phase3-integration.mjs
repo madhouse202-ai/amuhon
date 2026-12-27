@@ -34,6 +34,8 @@ async function assets(){
 
 export async function integration(dockerArgs,fixture){
   const files=await assets();
+  const container="amuhon-hold-"+randomUUID();
+  dockerArgs.splice(1,0,"--name",container);
   const child=spawn("docker",dockerArgs,{stdio:["pipe","pipe","inherit"]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const done=new Promise(resolve=>child.once("close",resolve));
@@ -104,7 +106,7 @@ export async function integration(dockerArgs,fixture){
   }};
   const hooks=registerHooks({load(url,context,next){
     if(url.endsWith("/lib/admin-auth.ts"))return {format:"module",shortCircuit:true,source:
-      "export const requireAdmin=async()=>({allowed:true}); export function adminAuthFailureResponse(){throw Error()}"};
+      "export const requireAdmin=async()=>globalThis.fixtureAuth??{allowed:true}; export const validAdminMutationOrigin=r=>r.headers.get('origin')===new URL(r.url).origin; export function adminAuthFailureResponse(){return new Response(null,{status:403})}"};
     if(url.endsWith("/lib/admin-data.ts"))return {format:"module",shortCircuit:true,source:
       "export const createAdminServiceClient=()=>globalThis.phase3Client;"};
     return next(url,context);
@@ -185,6 +187,26 @@ export async function integration(dockerArgs,fixture){
     console.log("PASS frozen edition, price, single Checkout, tab recovery, pending admin");
 
     // Branch the same frozen order. Only the synthetic DB clock and mock Stripe object change.
+    const {POST:hold}=await import("../app/api/admin/orders/[id]/refund-hold/route.ts");
+    const adminId=randomUUID();
+    const operationId=randomUUID();
+    const invokeHold=(fields={},source=origin)=>hold(new Request(origin+"/api/admin/orders/"+id+"/refund-hold",{
+      method:"POST",headers:{origin:source,"content-type":"application/json"},
+      body:JSON.stringify({operationId,reason:"unknown",intent:null,yen:null,...fields}),
+    }),ctx);
+    globalThis.fixtureAuth={allowed:false};
+    assert.equal((await invokeHold()).status,403);
+    globalThis.fixtureAuth={allowed:true,userId:adminId};
+    assert.equal((await invokeHold({},"https://foreign.invalid")).status,403);
+    assert.equal((await invokeHold({adminId})).status,400);
+    assert.equal((await invokeHold({yen:10})).status,400);
+    assert.equal(await query("(select count(*) from amuhon_refund_cases)"),0);
+    child.stdin.write("begin;\n");
+    assert.equal((await invokeHold()).status,200);
+    assert.equal((await checkout(request(),ctx)).status,409);
+    assert.equal((await read()).canCheckout,false);
+    assert.equal(posts,1);
+    child.stdin.write("rollback;\n");
     const originalSession=session;
     child.stdin.write("begin;\n");
     session={...originalSession,status:"complete",payment_status:"paid",payment_intent:"pi_reconcile"};
@@ -283,17 +305,18 @@ export async function integration(dockerArgs,fixture){
       assert.equal(row.errorCode,"resend_rejected");
     }
     const actor=randomUUID();
-    for(const next of ["submitted","shipped"]){
+    for(const next of ["processing","submitted","shipped"]){
       const result=await rpc("mark_amuhon_order_printer_submitted_v2",{p_order_id:id,p_admin_user_id:actor,
-        p_next_status:next,p_printer_order_number:"MOCK-ONLY",p_vendor_order_confirmed:true});
+        p_next_status:next,p_printer_order_number:next==="processing"?null:"MOCK-ONLY",p_vendor_order_confirmed:true});
       assert.equal(result.fulfillmentStatus,next);
     }
     const shipped=await admin("paid");
     assert.equal(shipped.fulfillmentStatus,"shipped");
-    assert.equal(shipped.fulfillmentAudit.length,2);
+    assert.equal(shipped.fulfillmentAudit.length,3);
     assert.equal(shipped.customerNotifications.orderShipped.state,"queued");
     child.stdin.write("rollback;\n");
     console.log("PASS simulated notification failures, local submission/shipping audit and shipping outbox");
+    child.stdin.write("begin;\n");
     await pay("evt_second","pi_second");
     const held=await read();
     assert.ok(held.review && held.status==="paid" && !held.canCheckout);
@@ -313,7 +336,88 @@ export async function integration(dockerArgs,fixture){
       end loop;
     end $$;\n`);
     assert.equal(await query("(select printer_submission_status from amuhon_orders)"),"not_submitted");
+    assert.equal((await invokeHold({reason:"duplicate",intent:"pi_second",yen:1480})).status,200);
+    assert.equal((await admin("attention")).paymentState,"multiple");
+    child.stdin.write("rollback;\n");
     console.log("PASS multiple payment hold on both sides, no retry, no deletion");
+    const target={reason:"cancel",intent:"pi_first",yen:1480};
+    child.stdin.write("begin;\n");
+    const initial=await invokeHold(target);
+    assert.equal(initial.status,200);
+    assert.deepEqual(await initial.json(),await (await invokeHold(target)).json());
+    assert.equal(await query("(select count(*) from amuhon_refund_cases where admin_user_id="+literal(adminId)+")"),1);
+    assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf')"),null);
+    assert.equal((await admin("attention")).refundHold.plannedYen,1480);
+    assert.equal((await read()).review,true);
+    assert.equal((await start()).alreadyPaid,true);
+    const args=[id,adminId,operationId,"cancel","pi_first",1480,account,live];
+    const holdSql=(params=args)=>"start_amuhon_refund_hold("+params.map(literal).join(",")+")";
+    const reject=(statement,code)=>child.stdin.write(`do $$ begin
+      begin perform ${statement}; raise exception 'unexpected acceptance';
+      exception when others then assert sqlerrm='${code}'; end;
+    end $$;\n`);
+    reject(holdSql(args.with(5,500)),"REFUND_HOLD_CONFLICT");
+    reject(holdSql(args.with(2,randomUUID())),"REFUND_HOLD_CONFLICT");
+    child.stdin.write("rollback;\n");
+    reject(holdSql(args.with(7,!live)),"REFUND_HOLD_INVALID");
+    reject(holdSql(args.with(4,"pi_foreign")),"REFUND_TARGET_INVALID");
+    assert.equal(await query("(select count(*) from amuhon_refund_cases)"),0);
+    assert.equal(await query("has_function_privilege('authenticated','start_amuhon_refund_hold(uuid,uuid,uuid,text,text,bigint,text,boolean)','execute')"),false);
+    assert.equal(await query("has_table_privilege('service_role','amuhon_refund_cases','delete')"),false);
+    console.log("PASS admin, origin, replay, rollback, target, mode, prior holds and protected assets");
+
+    // Force a real row lock wait, not a timing-based simultaneous start.
+    const mark=status=>"mark_amuhon_order_printer_submitted_v2("+[id,adminId,status,"MOCK-ONLY",true].map(literal).join(",")+")";
+    async function race(first,second,expected){
+      child.stdin.write("begin;\n");
+      await query(first);
+      const other=spawn("docker",["exec","-i",container,"psql","-h","/tmp","-U","postgres","-XAtq","-v","ON_ERROR_STOP=1"]);
+      let out="",err="";
+      other.stdout.on("data",b=>{out+=b;});
+      other.stderr.on("data",b=>{err+=b;});
+      const finished=new Promise(resolve=>other.once("close",resolve));
+      other.stdin.end("set lock_timeout='12s'; select "+second+";");
+      const deadline=Date.now()+9000;
+      try {
+        while(!await query("exists(select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid)))")){
+          assert.ok(other.exitCode===null && Date.now()<deadline,"second session did not block: "+err.slice(0,180));
+          await new Promise(resolve=>setTimeout(resolve,50));
+        }
+      } finally {child.stdin.write("commit;\n");}
+      const code=await finished;
+      if(expected==="blocked"){
+        assert.notEqual(code,0);
+        assert.match(err,/PRINT_ASSETS_NOT_READY|PAYMENT_REVIEW_REQUIRED/);
+      } else {
+        assert.equal(code,0);
+        assert.equal(JSON.parse(out).fulfillmentAtStart,expected);
+      }
+    }
+    reject(mark("submitted"),"FULFILLMENT_PROCESSING_REQUIRED");
+    await rpc("mark_amuhon_order_printer_submitted_v2",{p_order_id:id,p_admin_user_id:adminId,
+      p_next_status:"processing",p_printer_order_number:null,p_vendor_order_confirmed:false});
+    if(live){
+      await query(mark("submitted"));
+      await race(holdSql(),mark("shipped"),"blocked");
+    }else{
+      await race(mark("submitted"),holdSql(),"submitted");
+      reject(mark("shipped"),"PRINT_ASSETS_NOT_READY");
+    }
+    const finalOrder=await admin("attention");
+    assert.equal(finalOrder.fulfillmentStatus,"submitted");
+    assert.equal(finalOrder.refundHold.fulfillmentAtStart,"submitted");
+    assert.equal(finalOrder.canDownloadAssets,false);
+    assert.equal(await query("(select count(*) from amuhon_refund_cases)"),1);
+    child.stdin.write(`do $$ begin
+      begin update amuhon_orders set checkout_review_hold=false;
+        raise exception 'hold cleared';
+      exception when others then assert sqlerrm='REFUND_HOLD_ACTIVE'; end;
+      begin delete from amuhon_orders;
+        raise exception 'order deleted';
+      exception when foreign_key_violation then null; end;
+    end $$;\n`);
+    assert.equal(await query("(select checkout_review_hold from amuhon_orders)"),true);
+    console.log("PASS two sessions: "+(live?"hold before shipping":"submission before hold"));
   } finally {
     hooks.deregister();
     globalThis.fetch=originalFetch;

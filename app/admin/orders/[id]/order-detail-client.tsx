@@ -4,7 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { calculateSpineWidthMm } from "../../../../lib/production.ts";
 import { paymentLabel, paymentEventLabel, type PaymentState } from "../../../../lib/admin-payment-labels.ts";
 
+const holdReasons = {
+  duplicate:"重複入金の疑い", cancel:"キャンセルの相談", production:"製本・印刷の問題",
+  delivery:"配送の問題", unknown:"対象・理由を確認中",
+};
+
 type AdminOrderDetail = {
+  refundHold?: {reason:keyof typeof holdReasons; startedAt:string; fulfillmentAtStart:string; intent:string|null; plannedYen:number|null} | null;
   id: string;
   orderNumber: string;
   title: string;
@@ -74,6 +80,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
   const [order, setOrder] = useState<AdminOrderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [holdPending,setHoldPending] = useState(false);
   const [nextStatus, setNextStatus] = useState("processing");
   const [printerOrderNumber, setPrinterOrderNumber] = useState("");
   const [vendorOrderConfirmed, setVendorOrderConfirmed] = useState(false);
@@ -106,6 +113,29 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       .catch((reason: unknown) => { if (active) setError(reason instanceof Error ? reason.message : "注文詳細を読み込めませんでした。"); });
     return () => { active = false; };
   }, [orderId]);
+
+  async function startHold(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !order || !window.confirm("この注文を保留します。返金は実行されません。この画面から保留を解除することはできません。")) return;
+    const fields = new FormData(event.currentTarget);
+    const key = "refund-hold-" + orderId;
+    setBusy(true);
+    setError(null);
+    setHoldPending(true);
+    try {
+      const operationId = sessionStorage.getItem(key) ?? crypto.randomUUID();
+      sessionStorage.setItem(key,operationId);
+      const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/refund-hold`, {
+        method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({operationId,reason:fields.get("reason"),intent:fields.get("intent") || null,
+          yen:fields.get("yen") ? Number(fields.get("yen")) : null}),
+      });
+      if (!response.ok || (await response.json()).held !== true) throw Error();
+      await load();
+    } catch {
+      setError("保留の成立を確認できません。返金・入稿・発送は行わず、再読み込みして対象と保留状態を確認してください。");
+    } finally { setBusy(false); }
+  }
 
   async function markSubmitted() {
     if (busy || !order) return;
@@ -147,6 +177,20 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">決済試行と入金記録</h2>
         <p className="mt-2 break-all text-sm">注文ID {order.id}</p>
+        {order.refundHold ? <div role="status" className="my-3 rounded bg-amber-50 p-3">
+          返金確認のため保留中（{holdReasons[order.refundHold.reason]}） {new Date(order.refundHold.startedAt).toLocaleString("ja-JP")}
+          <p>対象候補 {order.refundHold.intent ?? "未特定"} ／ 予定額 {order.refundHold.plannedYen ? order.refundHold.plannedYen+"円" : "未定"}</p>
+          <p>返金は実行していません。既存の決済画面と製本業者への依頼状況を確認してください。</p>
+          {order.refundHold.fulfillmentAtStart !== "not_submitted" && <strong>保留前に製本作業が進んでいる可能性があります。業者に確認してください。</strong>}
+        </div> : (order.paymentStatus==="paid" || !!order.paymentHistory?.length) &&
+          <form className="my-3 grid gap-2" onSubmit={startHold}>
+            <label>保留理由 <select name="reason" required defaultValue=""><option value="">選択してください</option>
+              {Object.entries(holdReasons).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+            <label>対象の決済候補 <select name="intent"><option value="">未特定</option>
+              {[...new Set(order.paymentHistory?.map(row=>row.intent).filter(Boolean))].map(id=><option key={id}>{id}</option>)}</select></label>
+            <label>予定額（任意・対象選択時のみ） <input type="number" min="1" max={order.amountYen ?? undefined} name="yen" className="w-24 border"/> 円</label>
+            <button disabled={busy || holdPending} className="w-fit rounded border p-2 disabled:opacity-50">返金確認のため保留（返金は行いません）</button>
+          </form>}
         <p className="text-sm">注文への入金反映 {order.paymentStatus==="paid"?"確認済み":"未確認"}</p>
         {order.paymentState!=="paid" && <p className="my-3 rounded bg-amber-50 p-3 text-amber-950">
           {paymentLabel(order.paymentState ?? "unknown")}。確認が済むまで入稿・発送・再決済の案内・データ削除を行わないでください。
@@ -238,7 +282,7 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       </section>
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">製本ファイル</h2>
-        {order.paymentState==="paid" && order.canDownloadAssets ? <div className="mt-3 flex flex-wrap gap-4">
+        {!holdPending && !order.refundHold && order.paymentState==="paid" && order.canDownloadAssets ? <div className="mt-3 flex flex-wrap gap-4">
           <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/body_pdf`}>本文PDFをダウンロード</a>
           <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/cover_png`}>表紙PNGをダウンロード</a>
         </div> : <p className="mt-3 text-sm text-stone-600">決済済みかつファイル検証済みの注文のみダウンロードできます。</p>}
@@ -258,10 +302,11 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
         <h2 className="font-semibold">製本直送.comへの手動入稿</h2>
         {order.fulfillmentStatus === "shipped" && <p className="mt-3">発送済み</p>}
         {order.fulfillmentStatus === "submitted" && <p className="mt-3">入稿済み：{order.productionReadiness?.printerOrderNumber ?? "注文番号未登録"}</p>}
-        {order.paymentState==="paid" && order.fulfillmentStatus !== "shipped" && <div className="mt-4 grid max-w-xl gap-3">
+        {!holdPending && !order.refundHold && order.paymentState==="paid" && order.fulfillmentStatus !== "shipped" && <div className="mt-4 grid max-w-xl gap-3">
+          <p>外部入稿前に「処理中」を記録し、直前に再読み込みして保留がないことを確認してください。</p>
           <label className="grid gap-1 text-sm">次の状態
             <select value={nextStatus} onChange={(event) => setNextStatus(event.target.value)} className="rounded border border-stone-300 px-3 py-2">
-              {(order.fulfillmentStatus === "not_submitted" ? ["processing", "on_hold", "submitted"] : order.fulfillmentStatus === "processing" ? ["on_hold", "submitted"] : order.fulfillmentStatus === "on_hold" ? ["processing", "submitted"] : ["shipped"]).map((status) => <option key={status} value={status}>{({ processing: "処理中", on_hold: "保留", submitted: "入稿済み", shipped: "発送済み" } as Record<string, string>)[status]}</option>)}
+              {(order.fulfillmentStatus === "not_submitted" ? ["processing", "on_hold"] : order.fulfillmentStatus === "processing" ? ["on_hold", "submitted"] : order.fulfillmentStatus === "on_hold" ? ["processing"] : ["shipped"]).map((status) => <option key={status} value={status}>{({ processing: "処理中", on_hold: "保留", submitted: "入稿済み", shipped: "発送済み" } as Record<string, string>)[status]}</option>)}
             </select>
           </label>
           {["submitted", "shipped"].includes(nextStatus) && <label className="grid gap-1 text-sm">製本直送.comの注文番号
