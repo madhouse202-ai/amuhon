@@ -417,13 +417,13 @@ export function splitEditorNoteIntoPages(
   }
 
   const pages: LayoutUnit[][][] = [];
-  const firstPageColumns = columns.slice(0, COLUMNS_PER_PAGE - 1);
+  const firstPageColumns = columns.slice(0, COLUMNS_PER_PAGE - 2);
   pages.push(firstPageColumns);
-  for (let start = COLUMNS_PER_PAGE - 1; start < columns.length; start += COLUMNS_PER_PAGE) {
+  for (let start = COLUMNS_PER_PAGE - 2; start < columns.length; start += COLUMNS_PER_PAGE) {
     pages.push(columns.slice(start, start + COLUMNS_PER_PAGE));
   }
   if (pages.length === 0) pages.push([]);
-  // The heading occupies a fixed column on page one and is rendered separately.
+  // Page one reserves the separately rendered heading and one blank column.
   void heading;
   return pages;
 }
@@ -572,7 +572,7 @@ export function padBodyColumnsForPage(
   const missing = Math.max(0, capacity - columns.length);
   // DOM columns use row-reverse, so leading slots appear at the visual right.
   // A normal page therefore has no leading blanks and keeps its text at right.
-  const visualRightBlanks = alignment === "center" ? Math.floor(missing / 2) : 0;
+  const visualRightBlanks = hasHeading ? Math.min(missing, 1) : alignment === "center" ? Math.floor(missing / 2) : 0;
   const visualLeftBlanks = missing - visualRightBlanks;
   return [
     ...Array(visualRightBlanks).fill(null),

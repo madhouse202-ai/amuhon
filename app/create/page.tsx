@@ -32,7 +32,7 @@ function EditorNotesEditor({
   onChange: (notes?: EditorNotesV1) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [introduction, setIntroduction] = useState(notes?.introduction ?? "");
   const [closingKind, setClosingKind] = useState<"afterword" | "ending">(notes?.closing?.kind ?? "afterword");
   const [closingText, setClosingText] = useState(notes?.closing?.text ?? "");
@@ -105,7 +105,7 @@ function EditorNotesEditor({
 
   return (
     <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)} className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-      <summary className="cursor-pointer text-lg font-semibold">編者のことば（任意）</summary>
+      <summary className="min-h-11 cursor-pointer py-2 text-base font-semibold">編者のことば（任意）</summary>
       <p className="mt-2 text-sm leading-6 text-stone-600">この本を編んだ理由や、贈る人への言葉を添えられます。入力した文章は本に印刷されます。第三者の個人情報や、利用する権利のない文章を入力しないようご注意ください。</p>
       <p className="mt-1 text-xs text-stone-500">下書きはこのブラウザー内に保存されます。同じ端末を使う人が閲覧できる場合があります。不要になった下書きは、別の本を新しく作る前に内容を消してください。</p>
       <div className="mt-4 space-y-5">
@@ -307,7 +307,9 @@ function SelectedBookPanel({
   onRetry,
   onCreateBook,
   headingId,
+  children,
 }: {
+  children: React.ReactNode;
   works: Work[];
   editorNotes?: EditorNotesV1;
   estimates: Record<string, PageEstimate>;
@@ -371,6 +373,7 @@ function SelectedBookPanel({
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
       <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付と2ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
+      {children}
       <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className="mt-4 min-h-12 w-full rounded-xl bg-stone-800 px-4 py-3 font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40">表紙を作る</button>
     </section>
   );
@@ -470,6 +473,19 @@ export default function CreatePage() {
   const [isRefreshingShelf, setIsRefreshingShelf] = useState(false);
   const [detailWork, setDetailWork] = useState<Work | null>(null);
   const [mobileBookOpen, setMobileBookOpen] = useState(false);
+  const panelClose = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileBookOpen) return;
+    const opener = document.activeElement;
+    const wide = window.matchMedia("(min-width: 64rem)");
+    const close = () => { if (wide.matches) setMobileBookOpen(false); };
+    wide.addEventListener("change", close);
+    panelClose.current?.focus();
+    return () => {
+      wide.removeEventListener("change", close);
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [mobileBookOpen]);
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
   const detailDialogRef = useRef<HTMLElement | null>(null);
   const selectedWorks = draft.works;
@@ -846,19 +862,9 @@ export default function CreatePage() {
           ここから、あなたの一冊をつくっていきます。
         </p>
 
-        <div className="mt-7 max-w-3xl">
-          <EditorNotesEditor
-            notes={draft.editorNotes}
-            saveState={saveState}
-            disabled={loadState !== "ready"}
-            onChange={(editorNotes) => updateDraft((current) => ({ ...current, editorNotes }))}
-            onValidityChange={setEditorNotesValid}
-          />
-        </div>
-
         {/* 本棚からの選書を基本にし、検索も同じ画面から使えるようにする */}
         <div className="mt-10 grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1.8fr)_minmax(18rem,1fr)]">
-        <div className="min-w-0">
+        <div inert={mobileBookOpen} className="min-w-0">
         <section className="mt-0" aria-labelledby="work-discovery-heading">
           <h2 id="work-discovery-heading" className="text-2xl font-bold">作品を探す</h2>
           <p className="mt-2 text-stone-600">気になる物語を見つけたら、作品情報を読んで本に加えられます。</p>
@@ -1071,7 +1077,11 @@ export default function CreatePage() {
           )}
         </section>
         </div>
-        <aside className="hidden lg:sticky lg:top-6 lg:block" aria-label="選択中の本">
+        <aside className={mobileBookOpen ? "fixed inset-0 z-50 flex items-end bg-stone-950/45 lg:sticky lg:top-4 lg:block lg:bg-transparent" : "hidden lg:sticky lg:top-4 lg:block"} aria-label="選択中の本"
+          onMouseDown={e=>{if(e.target===e.currentTarget)setMobileBookOpen(false)}}
+          onKeyDown={e=>{if(e.key==="Escape")setMobileBookOpen(false)}}>
+          <div role={mobileBookOpen ? "dialog" : undefined} aria-modal={mobileBookOpen || undefined} aria-label="選択した作品" className="max-h-[88dvh] w-full min-w-0 overflow-y-auto rounded-t-2xl bg-white lg:max-h-[calc(100dvh-2rem)] lg:rounded-2xl">
+            <button ref={panelClose} type="button" className="ml-4 mt-3 min-h-11 rounded-lg border border-stone-300 px-4 lg:hidden" onClick={()=>setMobileBookOpen(false)}>閉じる</button>
           <SelectedBookPanel
             headingId="selected-book-desktop-heading"
             works={selectedWorks}
@@ -1082,12 +1092,23 @@ export default function CreatePage() {
             onRemove={removeWork}
             onRetry={retryEstimate}
             onCreateBook={createBook}
-          />
+          >
+            <div className="mt-4">
+              <EditorNotesEditor
+                notes={draft.editorNotes}
+                saveState={saveState}
+                disabled={loadState !== "ready"}
+                onChange={(editorNotes) => updateDraft((current) => ({ ...current, editorNotes }))}
+                onValidityChange={setEditorNotesValid}
+              />
+            </div>
+          </SelectedBookPanel>
+          </div>
         </aside>
         </div>
         </div>
 
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-[#fffdf8] p-3 shadow-[0_-6px_22px_rgba(0,0,0,.12)] lg:hidden">
+        <div inert={mobileBookOpen} className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-[#fffdf8] p-3 shadow-[0_-6px_22px_rgba(0,0,0,.12)] lg:hidden">
           <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold">あなたの本 · {selectedWorks.length}作品</p>
@@ -1096,27 +1117,7 @@ export default function CreatePage() {
             <button type="button" onClick={() => setMobileBookOpen(true)} aria-expanded={mobileBookOpen} className="min-h-11 shrink-0 rounded-lg bg-stone-800 px-4 py-2 text-sm font-semibold text-white">内容を見る</button>
           </div>
         </div>
-        {mobileBookOpen && (
-          <div className="fixed inset-0 z-50 bg-stone-950/45" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileBookOpen(false); }}>
-            <section role="dialog" aria-modal="true" aria-labelledby="mobile-book-dialog-heading" className="absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto rounded-t-2xl bg-[#fffdf8] p-4 pb-6 shadow-2xl">
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <h2 id="mobile-book-dialog-heading" className="text-lg font-bold">選択した作品</h2>
-                <button type="button" onClick={() => setMobileBookOpen(false)} className="min-h-11 rounded-lg border border-stone-300 px-4 py-2">閉じる</button>
-              </div>
-              <SelectedBookPanel
-                headingId="selected-book-mobile-heading"
-                works={selectedWorks}
-                editorNotes={draft.editorNotes}
-                estimates={pageEstimates}
-                canEdit={loadState === "ready"}
-                onMove={moveWork}
-                onRemove={removeWork}
-                onRetry={retryEstimate}
-                onCreateBook={createBook}
-              />
-            </section>
-          </div>
-        )}      {detailWork && (
+        {detailWork && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/55 p-0 sm:items-center sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) closeWorkDetails(); }}>
           <section
             ref={detailDialogRef}

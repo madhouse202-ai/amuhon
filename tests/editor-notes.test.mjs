@@ -74,7 +74,7 @@ test("note text changes invalidate the stable layout key even when work/page cou
   const noNotes = bookLayoutKey(base);
   assert.equal(noNotes, JSON.stringify({
     title: "本", editor: "編者", productionLayoutVersion: "a6-perfect-binding-2-v2",
-    works: [["1", "作品", "作者", "https://example.test/1"]],
+    works: [["1", JSON.stringify(["作品", "作者", null, null, "", [], ["", "", "", "", ""]]), "https://example.test/1"]],
   }));
   assert.notEqual(
     bookLayoutKey({ ...base, editorNotes: { version: 1, introduction: "一文" } }),
@@ -120,7 +120,7 @@ test("finish layout places tagged notes in the TOC and in document order while p
 test("section pagination reserves the heading column and includes long text pages in final count", () => {
   const sectionPages = splitEditorNoteIntoPages("あ".repeat(3_000), "はじめに");
   assert.equal(sectionPages.length, 5);
-  assert.equal(sectionPages[0].length, 15);
+  assert.equal(sectionPages[0].length, 14);
   assert.equal(sectionPages.slice(1).every((page) => page.length <= 16), true);
   const layout = calculateFinishedBookLayout(work, [20], undefined, {
     version: 1,
