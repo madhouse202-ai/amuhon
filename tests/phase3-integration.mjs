@@ -467,6 +467,34 @@ export async function integration(dockerArgs,fixture,full){
     }
     assert.equal(await query("has_function_privilege('service_role','mark_amuhon_order_printer_submitted_v2(uuid,uuid,text,text,boolean)','execute')"),false);
     assert.equal(await query("has_function_privilege('authenticated','mark_amuhon_order_printer_submitted_v3(uuid,uuid,text,text,boolean,jsonb)','execute')"),false);
+    child.stdin.write("begin;\n");
+    const move=next=>rpc("mark_amuhon_order_printer_submitted_v3",{...binding,p_verified_assets:verified,p_order_id:id,p_admin_user_id:adminId,
+      p_next_status:next,p_printer_order_number:null,p_vendor_order_confirmed:false});
+    assert.equal((await move("on_hold")).fulfillmentStatus,"on_hold");
+    const manual=await read();
+    assert.equal(manual.status,"paid");
+    assert.equal(manual.review,false);
+    assert.equal(manual.fulfillmentConfirmed,false);
+    assert.equal(manual.canCheckout,false);
+    assert.equal((await move("processing")).fulfillmentStatus,"processing");
+    assert.equal((await read()).fulfillmentConfirmed,true);
+    console.log("PASS paid manual hold and resumption");
+    child.stdin.write("rollback;\n");
+    for(const step of ["processing","submitted","shipped"]){
+      child.stdin.write("begin;\n");
+      if(step!=="processing") await move("processing");
+      if(step==="shipped") await rpc("mark_amuhon_order_printer_submitted_v3",{...binding,p_verified_assets:verified,p_order_id:id,
+        p_admin_user_id:adminId,p_next_status:"submitted",p_printer_order_number:"MOCK-ONLY",p_vendor_order_confirmed:true});
+      const before=await query("(select printer_submission_status from amuhon_orders)");
+      await pay("evt_fulfill",null,dispute);
+      child.stdin.write(`do $$ begin
+        perform mark_amuhon_order_printer_submitted_v3('${id}','${adminId}','${step}',${step==="processing"?"null":"'MOCK-ONLY'"},true,${literal(verified)}${suffix});
+        raise exception 'unexpected fulfillment';
+        exception when others then assert sqlerrm in ('PRINT_IDENTITY_MISMATCH','PAYMENT_REVIEW_REQUIRED'); end $$;\n`);
+      assert.equal(await query("(select printer_submission_status from amuhon_orders)"),before);
+      child.stdin.write("rollback;\n");
+    }
+    console.log("PASS dispute blocks processing, submission and shipping");
     const stale=structuredClone(verified);
     stale.body_pdf.size++;
     child.stdin.write(`do $$ begin
