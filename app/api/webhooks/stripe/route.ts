@@ -100,17 +100,32 @@ export async function POST(request: Request) {
   if (serverPaymentRecords() && event.type === "charge.dispute.created") {
     const obj = (event.data as { object?: Record<string, unknown> })?.object;
     const yen = obj?.amount;
-    if (!obj || obj.livemode !== stripe.livemode || obj.currency !== "jpy" || typeof obj.payment_intent !== "string" ||
-        !/^pi_[A-Za-z0-9]+$/.test(obj.payment_intent) || typeof yen !== "number" || !Number.isSafeInteger(yen) || yen <= 0) return fail(400);
+    if (!obj || obj.livemode !== stripe.livemode || obj.currency !== "jpy" ||
+        typeof yen !== "number" || !Number.isSafeInteger(yen) || yen <= 0) return fail(400);
     const db = getSupabaseServerConfig();
     if (!db) return fail(503);
+    const dispute = typeof obj.id === "string" && /^dp_[A-Za-z0-9]+$/.test(obj.id) ? obj.id : null;
+    const intentId = (value: unknown) => typeof value === "string" && /^pi_[A-Za-z0-9]+$/.test(value) ? value : null;
+    let intent = intentId(obj.payment_intent);
+    const capture = (confirmed: boolean) => callOrderRpc(db, "amuhon_capture_dispute", {
+      p_event: event.id, p_dispute: dispute, p_intent: intent, p_yen: yen,
+      p_live: stripe.livemode, p_account_id: paymentAccount(), p_confirmed: confirmed,
+    });
     try {
+      // First commit a barrier even when the account or dispute lookup times out.
+      const saved = await capture(false);
+      if (!saved.ok || saved.data?.stored !== true) return fail(503);
       const identity = await readStripeObject("account",stripe.secretKey);
       if (identity?.object !== "account" || identity.id !== paymentAccount()) return fail(503);
-      const result = await callOrderRpc(db, "record_amuhon_payment_review", {
-        p_event: event.id, p_kind: event.type, p_intent: obj.payment_intent, p_yen: yen, p_live: stripe.livemode, p_account_id: paymentAccount(),
-      });
-      if (!result.ok || result.data?.held !== true) return fail(503);
+      if (!intent && dispute) {
+        const current = await readStripeObject("disputes/" + dispute, stripe.secretKey);
+        if (current?.object !== "dispute" || current.id !== dispute || current.livemode !== stripe.livemode ||
+            current.amount !== yen || current.currency !== "jpy") return fail(503);
+        intent = intentId(current.payment_intent);
+      }
+      if (!intent) return fail(503);
+      const result = await capture(true);
+      if (!result.ok || result.data?.confirmed !== true) return fail(503);
       return Response.json({received:true});
     } catch { return fail(503); }
   }

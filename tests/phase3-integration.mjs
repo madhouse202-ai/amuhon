@@ -376,7 +376,20 @@ export async function integration(dockerArgs,fixture,full){
     assert.equal(posts,1);
     child.stdin.write("rollback;\n");
     console.log("PASS incomplete history and late payment across buyer and admin");
+    const dispute={type:"charge.dispute.created",data:{object:{id:"dp_fixture",payment_intent:"pi_first",livemode:live,currency:"jpy",amount:1480}}};
+    child.stdin.write("begin;\n");
+    await pay("evt_early",null,dispute);
+    await pay("evt_early",null,dispute);
     await pay("evt_first","pi_first");
+    assert.ok((await read()).review);
+    assert.equal((await admin("attention")).canDownloadAssets,false);
+    assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),1);
+    await checkPaidRetry();
+    child.stdin.write("rollback;\n");
+    console.log("PASS early dispute, replay, payment and hold");
+    // Hold the actual payment transaction open while a second session captures a dispute.
+    await race(()=>pay("evt_first","pi_first"),
+      `amuhon_capture_dispute('evt_race',${literal(account)},${live},'dp_race','pi_first',1480,true)`,"dispute");
     await pay("evt_first","pi_first");
     assert.equal((await read()).status,"paid");
     await checkPaidRetry();
@@ -391,6 +404,7 @@ export async function integration(dockerArgs,fixture,full){
     identity="acct_wrong";
     await pay("evt_refund",null,reviewEvent,503);
     identity=account;
+    assert.equal((await admin("attention")).canDownloadAssets,false);
     assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),0);
     await pay("evt_refund",null,reviewEvent);
     await pay("evt_refund",null,reviewEvent);
@@ -398,6 +412,21 @@ export async function integration(dockerArgs,fixture,full){
     assert.equal((await admin("attention")).canDownloadAssets,false);
     child.stdin.write("rollback;\n");
     console.log("PASS "+mode+" mock environment, signature, account, dispute hold and duplicate");
+    child.stdin.write("begin;\n");
+    const missing={...dispute,data:{object:{...dispute.data.object,payment_intent:null}}};
+    const mock=globalThis.fetch;
+    globalThis.fetch=(url,init)=>url.endsWith("/disputes/dp_fixture")?new Response(null,{status:503}):mock(url,init);
+    await pay("evt_missing",null,missing,503);
+    assert.equal(await query("has_function_privilege('authenticated','amuhon_capture_dispute(text,text,boolean,text,text,bigint,boolean)','execute')"),false);
+    assert.equal(await query("(select count(*) from amuhon_dispute_events where intent_id is null)"),1);
+    assert.equal((await admin("attention")).canDownloadAssets,false);
+    globalThis.fetch=(url,init)=>url.endsWith("/disputes/dp_fixture")?Response.json({...dispute.data.object,object:"dispute"}):mock(url,init);
+    await pay("evt_missing",null,missing);
+    globalThis.fetch=mock;
+    await pay("evt_closeddispute",null,{...dispute,type:"charge.dispute.closed"});
+    assert.equal(await query("(select count(*) from amuhon_payment_reviews)"),1);
+    assert.equal((await read()).fulfillmentConfirmed,false);
+    child.stdin.write("rollback;\n");
     const paid=await admin("paid");
     child.stdin.write("begin; update amuhon_payment_environment set livemode=not livemode;\n");
     assert.deepEqual(await query("jsonb_build_array(get_amuhon_admin_order_detail("+literal(id)+suffix+")->'customer' is not null,get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+") is not null)"),[false,false]);
@@ -446,6 +475,7 @@ export async function integration(dockerArgs,fixture,full){
       exception when others then assert sqlerrm='PRINT_IDENTITY_MISMATCH'; end $$;\n`);
     assert.equal(await query("(select printer_submission_status from amuhon_orders)"),"not_submitted");
     console.log("PASS mock storage PDF and PNG bytes, stale manifest rejection and RPC privileges");
+
     child.stdin.write("begin; update amuhon_order_paid_notifications set status='needs_review',last_error_code='resend_rejected';"+
       "update amuhon_customer_order_notifications set status='needs_review',last_error_code='resend_rejected';\n");
     const failed=await admin("paid");
@@ -467,6 +497,7 @@ export async function integration(dockerArgs,fixture,full){
     console.log("PASS simulated notification failures, local submission/shipping audit and shipping outbox");
     child.stdin.write("begin;\n");
     await pay("evt_second","pi_second");
+    await pay("evt_overlapping",null,dispute);
     const held=await read();
     assert.ok(held.review && held.status==="paid" && !held.canCheckout);
     const anomaly=await admin("attention");
@@ -519,13 +550,16 @@ export async function integration(dockerArgs,fixture,full){
     const mark=status=>"mark_amuhon_order_printer_submitted_v3("+[id,adminId,status,"MOCK-ONLY",true,verified,account,live].map(literal).join(",")+")";
     async function race(first,second,expected){
       child.stdin.write("begin;\n");
-      await query(first);
+      if(typeof first==="function") await first();
+      else await query(first);
       const other=spawn("docker",["exec","-i",container,"psql","-h","/tmp","-U","postgres","-XAtq","-v","ON_ERROR_STOP=1"]);
       let out="",err="";
       other.stdout.on("data",b=>{out+=b;});
       other.stderr.on("data",b=>{err+=b;});
       const finished=new Promise(resolve=>other.once("close",resolve));
-      other.stdin.end("set lock_timeout='12s'; select "+second+";");
+      other.stdin.end("set lock_timeout='12s'; "+(expected==="dispute"?
+        "begin; select "+second+"; select count(*) from amuhon_payment_reviews where event_id='evt_race'; rollback;":
+        "select "+second+";"));
       const deadline=Date.now()+9000;
       try {
         while(!await query("exists(select from pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid)))")){
@@ -534,7 +568,11 @@ export async function integration(dockerArgs,fixture,full){
         }
       } finally {child.stdin.write("commit;\n");}
       const code=await finished;
-      if(expected==="blocked"){
+      if(expected==="dispute"){
+        assert.equal(code,0,err);
+        assert.equal(out.trim().split("\n").at(-1),"1");
+        console.log("PASS concurrent paid/dispute delivery across two DB sessions");
+      } else if(expected==="blocked"){
         assert.notEqual(code,0);
         assert.match(err,/PRINT_IDENTITY_MISMATCH|PAYMENT_REVIEW_REQUIRED/);
       } else {

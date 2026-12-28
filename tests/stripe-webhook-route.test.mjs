@@ -244,13 +244,14 @@ test("signed sandbox adjustment events request review without altering payment",
     const response = await invoke(event, {mockFetch: async (url, init) => {
       if(String(url).endsWith("/amuhon_check_payment_environment"))return Response.json({matched:true});
       if(String(url).endsWith("/v1/account")) return Response.json({object:"account",id:"acct_fixture"});
-      assert.ok(String(url).endsWith("/rpc/record_amuhon_payment_review"));
+      assert.ok(String(url).endsWith("/rpc/amuhon_capture_dispute"));
       assert.equal(JSON.parse(init.body).p_account_id,"acct_fixture");
       assert.equal(JSON.parse(init.body).p_yen, type === "charge.refunded" ? 400 : 500);
       calls++;
-      return Response.json({held:true});
+      assert.equal(JSON.parse(init.body).p_confirmed,calls===2);
+      return Response.json({stored:true,confirmed:calls===2});
     }});
     assert.equal(response.status, 200);
-    assert.equal(calls,1);
+    assert.equal(calls,2);
   }
 });

@@ -6,7 +6,9 @@ export async function paymentSafety({child,pay,query,live,origin,id,ctx,read,adm
   const early={type:"refund.created",data:{object:{object:"refund",id:"re_pre",charge:"ch_pre",payment_intent:"pi_first",amount:100,currency:"jpy"}}};
   child.stdin.write("begin;\n");
   await pay("evt_pre",null,early,503);
+  await pay("evt_disputeearly",null,{type:"charge.dispute.created",data:{object:{payment_intent:"pi_first",livemode:live,currency:"jpy",amount:1480}}});
   await pay("evt_link","pi_first");
+  assert.equal(await query("(select count(*) from amuhon_payment_reviews where event_id='evt_disputeearly')"),1);
   assert.equal(await query("(select status='paid' and checkout_review_hold from amuhon_orders)"),true);
   assert.equal((await admin("attention")).canDownloadAssets,false);
   assert.equal((await read()).review,true);
