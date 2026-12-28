@@ -9,7 +9,7 @@ import { validateOrderCustomer, type OrderBookSnapshot, type OrderDraftRequest }
 import { hashOrderUploadToken } from "../../../lib/order-upload-token.ts";
 import { readOrderUploadCookie, serializeOrderUploadCookie } from "../../../lib/order-upload-cookie.ts";
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
-import { paymentEnvironmentMatches, callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
+import { validOrderPostOrigin, paymentEnvironmentMatches, callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
 import { editionBibliography, MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
@@ -136,9 +136,7 @@ export async function POST(request: Request) {
     return errorResponse("注文情報の形式が正しくありません。", 415);
   }
 
-  const origin = request.headers.get("origin");
-  const expectedOrigin = process.env.ORDER_APP_ORIGIN || new URL(request.url).origin;
-  if (!origin || origin !== expectedOrigin) return errorResponse("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
+  if (!validOrderPostOrigin(request)) return errorResponse("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
 
   let body: unknown;
   try {

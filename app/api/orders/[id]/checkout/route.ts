@@ -8,7 +8,7 @@ import {
   LEGACY_ORDER_PRICE_VERSION,
   quoteOrderPrice,
 } from "../../../../../lib/order-pricing.ts";
-import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
+import { callOrderRpc, getSupabaseServerConfig, isValidOrderId, expectedOrderOrigin, validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { getStripeServerConfig, paymentAccount, isCheckoutSessionIdForMode } from "../../../../../lib/stripe-mode.ts";
 import { checkoutRecordExceptionCode, checkoutRecordFailureCode } from "../../../../../lib/order-checkout-diagnostics.ts";
 import { isTrustedStripeCheckoutUrl, parseTrustedStripeCheckoutHosts, validateCheckoutSessionResponse } from "../../../../../lib/stripe-checkout-session-validation.ts";
@@ -299,7 +299,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const quote = quoteOrderPrice(pageCount as number, pricingVersion);
   if (!quote || quote.amountYen !== amountYen) return fail("サーバーの価格条件が一致しません。決済を停止しました。", 409);
 
-  const origin = process.env.ORDER_APP_ORIGIN;
+  const origin = process.env.ORDER_APP_ORIGIN && expectedOrderOrigin(request);
   if (!origin) return fail("決済画面の戻り先設定を確認してください。", 503);
   let appOrigin: string;
   try {

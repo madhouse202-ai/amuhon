@@ -21,6 +21,8 @@ export function isDevelopmentLoopbackSameOriginRequest(
       return false;
     }
 
+    if (!consistentLocalForwarding(request.headers, hostHeader, requestUrl.port)) return false;
+
     // Next.js may normalize request.url to localhost while the browser uses
     // 127.0.0.1 (or vice versa). Accept that alias only on the same local port.
     const hostUrl = new URL(`${requestUrl.protocol}//${hostHeader}`);
@@ -36,4 +38,11 @@ export function isDevelopmentLoopbackSameOriginRequest(
   } catch {
     return false;
   }
+}
+
+export function consistentLocalForwarding(headers: Headers, host: string, port: string): boolean {
+  return !headers.has("forwarded") &&
+    (headers.get("x-forwarded-host")?.toLowerCase() ?? host) === host &&
+    (headers.get("x-forwarded-proto") ?? "http") === "http" &&
+    (headers.get("x-forwarded-port") ?? port) === port;
 }

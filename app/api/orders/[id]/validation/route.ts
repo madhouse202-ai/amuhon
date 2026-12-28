@@ -1,3 +1,4 @@
+import { validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
 import { readOrderUploadCookie } from "../../../../../lib/order-upload-cookie.ts";
 import { isLegacyBuyerAssetFlowEnabled } from "../../../../../lib/order-production-gate.ts";
@@ -19,11 +20,6 @@ function errorResponse(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function validOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const expected = process.env.ORDER_APP_ORIGIN || new URL(request.url).origin;
-  return Boolean(origin && origin === expected);
-}
 
 async function readLimitedJson(request: Request): Promise<unknown | null> {
   const contentLength = request.headers.get("content-length");
@@ -88,7 +84,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   const { id: orderId } = await context.params;
   if (!UUID_PATTERN.test(orderId)) return errorResponse("注文を確認できません。", 400);
-  if (!validOrigin(request)) return errorResponse("送信元を確認できませんでした。", 403);
+  if (!validOrderPostOrigin(request)) return errorResponse("送信元を確認できませんでした。", 403);
 
   const uploadToken = readOrderUploadCookie(request, orderId);
   if (!uploadToken) return errorResponse("注文のアップロード権限を確認できません。", 403);

@@ -159,6 +159,9 @@ function inside(ctx: CanvasRenderingContext2D, line:string, x:number, y:number,
 // The same ink bounds gate the final screen and the worker's actual 350 dpi render.
 function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:number, layout:Layout,
   dpi:number, showSpineText:boolean, color:string, paint:boolean) {
+  // Measure glyphs in print coordinates even on a small preview canvas.
+  const scale = dpi / BOOK_PRODUCTION.dpi;
+  dpi = BOOK_PRODUCTION.dpi;
   const sx=Math.round(layout.coverWidthMm/25.4*dpi)/layout.coverWidthMm;
   const sy=Math.round(layout.coverHeightMm/25.4*dpi)/layout.coverHeightMm;
   const x=(layout.panels.front.xMm+BOOK_PRODUCTION.trimWidthMm/2)*sx;
@@ -167,7 +170,7 @@ function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:numbe
   const title=book.title.trim()||"わたしの本", editor=book.editor.trim()||"編者";
   const halfHeight=(botanical?34:64)*sy;
   ctx.save();
-  ctx.setTransform(1,0,0,1,0,0);
+  ctx.setTransform(scale,0,0,scale,0,0);
   ctx.textAlign="center";
   ctx.textBaseline="alphabetic";
   ctx.fillStyle=color;

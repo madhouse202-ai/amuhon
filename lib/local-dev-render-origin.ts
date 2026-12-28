@@ -1,3 +1,4 @@
+import { consistentLocalForwarding } from "./local-dev-same-origin.ts";
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export type LocalDevelopmentOriginResult =
@@ -44,7 +45,7 @@ export function inspectLocalDevelopmentOrigin(
   } catch {
     return { origin: null, failureCode: "LOCAL_HOST_HEADER_MISMATCH" };
   }
-  if (hostUrl.protocol !== "http:" || !LOOPBACK_HOSTS.has(hostUrl.hostname.toLowerCase()) || !hostUrl.port ||
+  if (!consistentLocalForwarding(request.headers, hostHeader, requestUrl.port) || hostUrl.protocol !== "http:" || !LOOPBACK_HOSTS.has(hostUrl.hostname.toLowerCase()) || !hostUrl.port ||
       hostUrl.username || hostUrl.password || hostUrl.pathname !== "/" || hostUrl.search || hostUrl.hash ||
       hostUrl.port !== requestUrl.port) {
     return { origin: null, failureCode: "LOCAL_HOST_HEADER_MISMATCH" };

@@ -1,3 +1,4 @@
+import { isDevelopmentLoopbackSameOriginRequest } from "./local-dev-same-origin.ts";
 import {
   createSupabaseServiceHeaders,
   getSupabaseServiceCredential,
@@ -55,6 +56,13 @@ export function isValidOrderId(value: string): boolean {
 
 export function expectedOrderOrigin(request: Request): string | null {
   const configured = process.env.ORDER_APP_ORIGIN;
+  // A local dev server can move between ports. Never trust forwarded headers to choose its origin.
+  if (process.env.NODE_ENV === "development" && process.env.STRIPE_MODE === "test" &&
+      (!configured || /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(?:3000|3001)\/?$/.test(configured)) &&
+      ["3000","3001"].includes(new URL(request.url).port)) {
+    if (!isDevelopmentLoopbackSameOriginRequest(request)) return null;
+    return request.headers.get("origin");
+  }
   const raw = configured || new URL(request.url).origin;
   try {
     const url = new URL(raw);

@@ -1,3 +1,4 @@
+import { validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { createHmac, randomUUID } from "node:crypto";
 
 import { hashOrderUploadToken } from "../../../../../lib/order-upload-token.ts";
@@ -33,11 +34,6 @@ function fail(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function validOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const expected = process.env.ORDER_APP_ORIGIN || new URL(request.url).origin;
-  return Boolean(origin && origin === expected);
-}
 
 function isDirectUploadEnabled(): boolean {
   return process.env.NEXT_PUBLIC_ORDER_DIRECT_UPLOAD_EXPERIMENT === "true";
@@ -215,7 +211,7 @@ async function abortLease(url: URL, credential: SupabaseServiceCredential, order
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!isLegacyBuyerAssetFlowEnabled()) return fail("印刷データのサーバー生成を準備中のため、アップロードを受け付けていません。", 503);
   if (!isDirectUploadEnabled()) return fail("直接アップロード実験は無効です。", 404);
-  if (!validOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
+  if (!validOrderPostOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
   const { id: orderId } = await context.params;
   if (!UUID_PATTERN.test(orderId)) return fail("注文情報を確認できません。", 404);
   const token = readOrderUploadCookie(request, orderId);

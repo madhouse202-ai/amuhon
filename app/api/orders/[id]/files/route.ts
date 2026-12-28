@@ -1,3 +1,4 @@
+import { validOrderPostOrigin } from "../../../../../lib/order-checkout-server.ts";
 import { createHmac, randomUUID } from "node:crypto";
 
 import {
@@ -40,11 +41,6 @@ function getTrustedIp(request: Request): string | null {
   return ip && ip.length <= 100 ? ip : null;
 }
 
-function validOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const expectedOrigin = process.env.ORDER_APP_ORIGIN || new URL(request.url).origin;
-  return Boolean(origin && origin === expectedOrigin);
-}
 
 function getSupabaseConfig(): { url: URL; serviceCredential: SupabaseServiceCredential; rateLimitSecret: string } | null {
   const rawUrl = process.env.SUPABASE_URL;
@@ -182,7 +178,7 @@ async function abortLease(baseUrl: URL, credential: SupabaseServiceCredential, o
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!isLegacyBuyerAssetFlowEnabled()) return fail("印刷データのサーバー生成を準備中のため、アップロードを受け付けていません。", 503);
-  if (!validOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
+  if (!validOrderPostOrigin(request)) return fail("送信元を確認できませんでした。画面を再読み込みしてください。", 403);
   const { id: orderId } = await context.params;
   if (!UUID_PATTERN.test(orderId)) return fail("注文情報を確認できません。", 404);
   const config = getSupabaseConfig();
