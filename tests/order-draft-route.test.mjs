@@ -336,7 +336,19 @@ test("production-mode preprint accepts a server edition only with matching test 
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
     process.env[key] = value;
   }
-  const payload = { ...input, customer: undefined, sourceHashes: [sourceSha256], resumeSecret: "a".repeat(64) };
+  const {editionBibliography}=await import("../lib/book.ts");
+  const work={id:"000015",title:"カタログ上の作品",author:"青空 作者",
+    cardUrl:"https://www.aozora.gr.jp/cards/000015/card000015.html",
+    textUrl:"https://www.aozora.gr.jp/cards/000015/files/000015_0.txt",
+    xhtmlUrl:"https://www.aozora.gr.jp/cards/000015/files/000015_0.html",
+    contributors:[{name:"青空 作者",role:"著者"}],
+    sourceMetadata:{firstPublication:"初出情報",baseText:"底本",basePublisher:"出版社",inputter:"入力者",proofreader:"校正者"}};
+  const edition=w=>({...input.book,works:[{id:w.id,expectedXhtml:w.xhtmlUrl,expectedBibliography:editionBibliography(w)}]});
+  const payload = { ...input, book:edition(work), customer: undefined, sourceHashes: [sourceSha256], resumeSecret: "a".repeat(64) };
+  for(const patch of [{title:"旧題"},{author:"別名"},{contributors:[]},{sourceMetadata:{}}]){
+    const stale=await invoke(()=>assert.fail(),{payload:{...payload,book:edition({...work,...patch})}});
+    assert.equal(stale.response.status,409);
+  }
   const previousOrderId=crypto.randomUUID();
   const replacement={payload:{...payload,previousOrderId,resumeSecret:undefined},path:"/api/orders/"+previousOrderId+"/replacement"};
   assert.equal((await invoke(()=>assert.fail(),replacement)).response.status,403);

@@ -56,13 +56,21 @@ export type BookData = {
 };
 
 /** Stable snapshot key for validating that the final-page count belongs to the same book. */
+// Ordered fields only. Never trust browser metadata as the source of a print snapshot.
+export function editionBibliography(work: BookWork) {
+  const m = work.sourceMetadata;
+  return JSON.stringify([work.title, work.author, work.cardUrl, work.textUrl, work.textStyle ?? "",
+    (work.contributors ?? []).map(c => [c.name, c.role]),
+    [m?.firstPublication, m?.baseText, m?.basePublisher, m?.inputter, m?.proofreader].map(v => v ?? "")]);
+}
+
 export function bookLayoutKey(book: BookData, title = book.title, editor = book.editor): string {
   const parsedNotes = parseEditorNotes(book.editorNotes);
   return JSON.stringify({
     title,
     editor,
     productionLayoutVersion: book.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
-    works: book.works.map((work) => [work.id, work.title, work.author, work.xhtmlUrl]),
+    works: book.works.map(work => [work.id, editionBibliography(work), work.xhtmlUrl]),
     ...(parsedNotes.ok && parsedNotes.value ? { editorNotes: parsedNotes.value } :
       book.editorNotes !== undefined ? { editorNotes: book.editorNotes } : {}),
   });

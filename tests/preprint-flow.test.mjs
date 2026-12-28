@@ -46,6 +46,15 @@ test("recover lost response, reload same edition, retire only on change",async t
   };
   save();
   const {digest}=await currentEdition();
+  for(const field of ["title","author","textUrl","cardUrl"]){
+    const original=book.works[0][field];
+    book.works[0][field]+="変更";
+    await assert.rejects(currentEdition(book));
+    save();
+    assert.notEqual((await currentEdition()).digest,digest);
+    book.works[0][field]=original;
+    save();
+  }
   const attempts=[];
   let retired=0,paidState;
   t.mock.method(globalThis,"fetch",async (url,init)=>{

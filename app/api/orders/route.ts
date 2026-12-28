@@ -9,7 +9,7 @@ import { readOrderUploadCookie, serializeOrderUploadCookie } from "../../../lib/
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
 import { callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
-import { MAX_BOOK_BYTES } from "../../../lib/book.ts";
+import { editionBibliography, MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled, preprintEnabled, paymentOperationEnabled } from "../../../lib/order-production-gate.ts";
@@ -69,7 +69,7 @@ function boundedString(value: unknown, maxLength: number): string | null {
   return clean.length > 0 && clean.length <= maxLength ? clean : null;
 }
 
-type ParsedBookSelection = Omit<OrderBookSnapshot, "works"> & { workIds: string[]; editions: (string | undefined)[] };
+type ParsedBookSelection = Omit<OrderBookSnapshot, "works"> & { workIds: string[]; editions: (string | undefined)[]; bibliography: unknown[] };
 
 function parseBookSelection(input: unknown): ParsedBookSelection | null {
   if (!input || typeof input !== "object") return null;
@@ -87,6 +87,7 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
   const workIds: string[] = [];
   const editions: (string | undefined)[] = [];
   const seenIds = new Set<string>();
+  const bibliography: unknown[] = [];
   for (const item of raw.works) {
     if (!item || typeof item !== "object") return null;
     const work = item as Record<string, unknown>;
@@ -98,12 +99,13 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
     seenIds.add(id);
     if (work.expectedXhtml !== undefined && typeof work.expectedXhtml !== "string") return null;
     editions.push(work.expectedXhtml as string | undefined);
+    bibliography.push(work.expectedBibliography);
     workIds.push(id);
   }
 
   return {
     title, editor, coverStyle: raw.coverStyle, coverColor: raw.coverColor,
-    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds, editions,
+    ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds, editions, bibliography,
   };
 }
 
@@ -215,6 +217,11 @@ export async function POST(request: Request) {
       } : undefined);
     if (preprint && Array.isArray(sourceHashes) && sources.some((item, i) => item.sha256 !== sourceHashes[i])) {
       return errorResponse("プレビュー後に本文が変更されました。完成画面で再確認してください。", 409);
+    }
+    if (preprint) {
+      const index = resolved.works.findIndex((w,i) => w.id !== bookSelection.workIds[i] ||
+        bookSelection.bibliography[i] !== editionBibliography(w) || !bookSelection.editions[i]);
+      if (index >= 0) return errorResponse((index+1)+"作品目の書名・著者・出典を確認できません。選書画面で選び直し、完成画面で再確認してください。",409);
     }
     const changed = resolved.works.findIndex((w, i) => bookSelection.editions[i] !== undefined && w.xhtmlUrl !== bookSelection.editions[i]);
     if (changed >= 0) return errorResponse((changed + 1) + "作品目の本文URLが変更されました。下書きを保持しています。選書画面で版を再確認してください。", 409);

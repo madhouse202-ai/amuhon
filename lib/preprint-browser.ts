@@ -1,4 +1,4 @@
-import { bookLayoutKey, loadBookData, type BookData } from "./book.ts";
+import { bookLayoutKey, editionBibliography, loadBookData, type BookData } from "./book.ts";
 import { isSubmissionPageCount } from "./production.ts";
 
 const LAST = "amuhon-preprint-id";
@@ -29,7 +29,7 @@ export function preprintSelection(book: BookData, preview: {
   return {
     book: {title:book.title,editor:book.editor,coverStyle:book.coverStyle,coverColor:book.coverColor,
       ...(book.editorNotes ? {editorNotes:book.editorNotes} : {}),
-      works:book.works.map(({id,xhtmlUrl}) => ({id,expectedXhtml:xhtmlUrl}))},
+      works:book.works.map(w => ({id:w.id,expectedXhtml:w.xhtmlUrl,expectedBibliography:editionBibliography(w)}))},
     declaredBodyPdfPageCount:preview.bodyPdfPageCount, sourceHashes:preview.sourceHashes,
   };
 }
