@@ -167,7 +167,7 @@ function KanaIndex({
     <nav aria-label={label} className="mb-4 rounded-xl border border-stone-200 bg-white p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium text-stone-700">読みの頭文字から探す</p>
-        <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={`min-h-9 rounded-lg px-3 text-sm ${value === null ? "bg-stone-800 text-white" : "border border-stone-300 bg-white"}`}>すべて</button>
+        <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={`min-h-11 rounded-lg px-3 text-sm ${value === null ? "bg-stone-800 text-white" : "border border-stone-300 bg-white"}`}>すべて</button>
       </div>
       <div className="space-y-1">
         {GOJUON_ROWS.map((row) => (
@@ -180,7 +180,7 @@ function KanaIndex({
                 aria-label={`${letter}から始まる${label.replace("の五十音索引", "")}`}
                 aria-pressed={value === letter}
                 onClick={() => onChange(letter)}
-                className={`min-h-9 min-w-8 rounded-md text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700 ${value === letter ? "bg-amber-900 text-white" : "bg-stone-100 text-stone-800 enabled:hover:bg-amber-100"} disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-300`}
+                className={`min-h-11 min-w-8 rounded-md text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700 ${value === letter ? "bg-amber-900 text-white" : "bg-stone-100 text-stone-800 enabled:hover:bg-amber-100"} disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-300`}
               >{letter}</button>
             ))}
             {Array.from({ length: 5 - row.length }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
@@ -231,20 +231,19 @@ function PageEstimateLabel({ estimate, onRetry }: { estimate: PageEstimate; onRe
   return <p className="mt-2 text-sm text-stone-400" role="status">ページ数：未計算</p>;
 }
 
-function groupShelfRows(works: Work[], maxRows = 4): Work[][] {
+function groupShelfRows(works: Work[], capacity: number): Work[][] {
   if (works.length === 0) return [];
-  const rowCount = Math.min(maxRows, works.length);
+  const rowCount = Math.ceil(works.length / capacity);
   const rowSize = Math.ceil(works.length / rowCount);
   return Array.from({ length: rowCount }, (_, index) => works.slice(index * rowSize, (index + 1) * rowSize)).filter((row) => row.length > 0);
 }
 
-function spineStyle(work: Work, index: number): { backgroundColor: string; height: number; width: number } {
-  const palettes = ["#7f3f37", "#3d6255", "#4a5878", "#9a7548", "#58465f", "#506d79"];
-  const hash = Array.from(work.id).reduce((sum, character) => sum + character.charCodeAt(0), index * 17);
+function spineStyle(work: Work, index: number): { backgroundColor: string; height: number } {
+  const palettes = ["#7f3f37", "#3d6255", "#4a5878", "#805a34", "#58465f", "#506d79"];
+  const hash = Array.from(work.id).reduce((sum, character) => sum + character.charCodeAt(0), index * 13);
   return {
     backgroundColor: palettes[hash % palettes.length],
-    height: 166 + (hash % 5) * 11,
-    width: 50 + (hash % 4) * 5,
+    height: (hash % 5) * 4,
   };
 }
 
@@ -358,9 +357,9 @@ function SelectedBookPanel({
                   </p>
                 </div>
                 <div className="mt-2 flex justify-end gap-1">
-                  <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-9 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↑</button>
-                  <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-9 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↓</button>
-                  <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="min-h-9 rounded-lg bg-white px-3 text-sm shadow-sm disabled:opacity-50">削除</button>
+                  <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-11 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↑</button>
+                  <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-11 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↓</button>
+                  <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="min-h-11 rounded-lg bg-white px-3 text-sm shadow-sm disabled:opacity-50">削除</button>
                 </div>
               </li>
             );
@@ -495,6 +494,20 @@ export default function CreatePage() {
   const [pageEstimates, setPageEstimates] = useState<Record<string, PageEstimate>>({});
   const [editorNotesValid, setEditorNotesValid] = useState(true);
   const estimatedSelectedIdsRef = useRef(new Set<string>());
+  const [capacity,setCapacity] = useState(12);
+  const [caption,setCaption] = useState("");
+  const shelfRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const shelf = shelfRef.current;
+    if (!shelf) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      const minWidth = width < 440 ? 56 : 52;
+      setCapacity(Math.max(1, Math.floor((width + 4) / minWidth)));
+    });
+    observer.observe(shelf);
+    return () => observer.disconnect();
+  }, [discoveryMode, shelfMode, shelfWorks, isLoadingShelf, shelfError]);
   const shelfWorkIdsRef = useRef<string[]>([]);
 
   const requestDiscovery = useCallback(async () => {
@@ -840,79 +853,56 @@ export default function CreatePage() {
   );
 
   return (
-    <main className="min-h-screen bg-stone-50 px-4 py-8 text-stone-800 sm:px-6 sm:py-16">
-      <div className="mx-auto max-w-7xl pb-28 lg:pb-0">
+    <main className="min-h-screen bg-stone-50 px-3 py-4 text-stone-800 sm:px-6">
+      <div className="mx-auto max-w-[1536px] pb-28 lg:pb-0">
 
         <CreationProgress currentStep={1} />
-        <div className="mb-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="font-serif text-2xl font-bold tracking-widest">編む本</h1>
           <DraftSaveStatus loadState={loadState} saveState={saveState} onRetry={() => flushDraft()} />
         </div>
 
-        <p className="text-sm tracking-widest text-stone-500">
-          編む本
-        </p>
 
-        <h1 className="mt-4 text-3xl font-bold sm:text-4xl">
-          本を編み始める
-        </h1>
 
-        {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定の非公開テストです。初期30作家候補から選書できます。公開・販売の権利承認は行わず、Stripe test mode以外の決済はできません。</p>}
+        {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定の非公開テストです。対象作品から選書できます。公開・販売の権利承認は行わず、Stripe test mode以外の決済はできません。</p>}
 
-        <p className="mt-6 text-lg leading-8 text-stone-600">
-          ここから、あなたの一冊をつくっていきます。
-        </p>
+
 
         {/* 本棚からの選書を基本にし、検索も同じ画面から使えるようにする */}
-        <div className="mt-10 grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1.8fr)_minmax(18rem,1fr)]">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(18rem,25vw,23rem)]">
         <div inert={mobileBookOpen} className="min-w-0">
         <section className="mt-0" aria-labelledby="work-discovery-heading">
-          <h2 id="work-discovery-heading" className="text-2xl font-bold">作品を探す</h2>
-          <p className="mt-2 text-stone-600">気になる物語を見つけたら、作品情報を読んで本に加えられます。</p>
-
-          <div className="mt-5 flex flex-wrap gap-2" aria-label="作品の探し方">
-            <button
-              type="button"
-              aria-pressed={discoveryMode === "shelf"}
-              onClick={() => setDiscoveryMode("shelf")}
-              className={`min-h-11 rounded-full px-4 py-2 font-medium ${discoveryMode === "shelf" ? "bg-stone-800 text-white" : "border border-stone-300 bg-white"}`}
-            >本棚から探す</button>
-            <button
-              type="button"
-              aria-pressed={discoveryMode === "search"}
-              onClick={() => setDiscoveryMode("search")}
-              className={`min-h-11 rounded-full px-4 py-2 font-medium ${discoveryMode === "search" ? "bg-stone-800 text-white" : "border border-stone-300 bg-white"}`}
-            >検索する</button>
-          </div>
-
-          {discoveryMode === "shelf" ? (
-            <div className="mt-6">
-              <div className="flex flex-wrap gap-2" aria-label="作品の見つけ方">
+          <h2 id="work-discovery-heading" className="sr-only">本棚から探す</h2>
+          <div className="flex flex-wrap gap-1 text-sm font-semibold sm:gap-2" aria-label="作品の見つけ方">
                 <button
                   type="button"
-                  aria-pressed={shelfMode === "bookshelf"}
-                  onClick={() => setShelfMode("bookshelf")}
-                  className={`min-h-11 rounded-lg px-4 py-2 ${shelfMode === "bookshelf" ? "bg-amber-100 text-amber-950" : "bg-white text-stone-700"}`}
+                  aria-pressed={discoveryMode === "shelf" && shelfMode === "bookshelf"}
+                  onClick={() => { setDiscoveryMode("shelf"); setShelfMode("bookshelf"); }}
+                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && shelfMode === "bookshelf" ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >本棚</button>
                 <button
                   type="button"
-                  aria-pressed={shelfMode === "authors" || shelfMode === "author-works"}
+                  aria-pressed={discoveryMode === "shelf" && (shelfMode === "authors" || shelfMode === "author-works")}
                   onClick={() => {
-                    setShelfMode("authors");
+                    setDiscoveryMode("shelf"); setShelfMode("authors");
                     if (authorShelves.length === 0 && !isLoadingAuthorList) void requestAuthorList();
                   }}
-                  className={`min-h-11 rounded-lg px-4 py-2 ${shelfMode === "authors" || shelfMode === "author-works" ? "bg-amber-100 text-amber-950" : "bg-white text-stone-700"}`}
+                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && (shelfMode === "authors" || shelfMode === "author-works") ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >作家一覧</button>
                 <button
                   type="button"
-                  aria-pressed={shelfMode === "works"}
+                  aria-pressed={discoveryMode === "shelf" && shelfMode === "works"}
                   onClick={() => {
-                    setShelfMode("works");
+                    setDiscoveryMode("shelf"); setShelfMode("works");
                     if (listedWorks.length === 0 && !isLoadingWorkList) void requestWorkList();
                   }}
-                  className={`min-h-11 rounded-lg px-4 py-2 ${shelfMode === "works" ? "bg-amber-100 text-amber-950" : "bg-white text-stone-700"}`}
+                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && shelfMode === "works" ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >作品一覧</button>
-              </div>
-
+            <button type="button" aria-pressed={discoveryMode === "search"} onClick={() => setDiscoveryMode("search")}
+              className="min-h-11 rounded-lg bg-white px-2 py-2 aria-pressed:bg-stone-800 aria-pressed:text-white sm:px-4">検索する</button>
+          </div>
+          {discoveryMode === "shelf" ? (
+            <div className="mt-3">
               {shelfError && (
                 <div className="mt-5 rounded-xl border border-red-200 bg-red-50 p-5 text-red-900" role="alert">
                   <p>{shelfError}</p>
@@ -922,32 +912,28 @@ export default function CreatePage() {
               {isLoadingShelf && <p className="mt-5 rounded-xl bg-white p-5 text-stone-600" role="status">本棚を準備しています…</p>}
 
               {!isLoadingShelf && !shelfError && shelfMode === "bookshelf" && (
-                <div className="mt-5 rounded-2xl border border-amber-950/10 bg-[#eee5d4] p-3 shadow-inner sm:p-5">
-                  <div className="mb-4 flex flex-wrap items-end justify-between gap-3 px-1">
+                <div className="rounded-2xl border border-amber-950/10 bg-[#eee5d4] p-3 shadow-inner">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
                     <div>
-                      <h3 className="text-lg font-bold text-stone-800">青空文庫の本棚</h3>
-                      <p className="mt-1 text-sm text-stone-600">背表紙を選ぶと、作品のことを詳しく見られます。</p>
+                      <h3 className="text-sm font-bold text-stone-800 sm:text-lg">青空文庫の本棚</h3>
                     </div>
-                    <button type="button" onClick={() => void requestAnotherBookshelf()} disabled={isRefreshingShelf} className="min-h-12 rounded-xl bg-amber-950 px-5 py-3 font-semibold text-white shadow-sm hover:bg-amber-900 disabled:opacity-60">
+                    <button type="button" onClick={() => void requestAnotherBookshelf()} disabled={isRefreshingShelf} className="min-h-11 rounded-xl bg-amber-950 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-900 disabled:opacity-60">
                       {isRefreshingShelf ? "本棚を整えています…" : "ほかの本棚を見る"}
                     </button>
                   </div>
                   {refreshShelfError && <p className="mb-3 text-sm text-red-800" role="alert">{refreshShelfError}</p>}
                   {shelfWorks.length > 0 ? (
-                    <div className="space-y-5" aria-label="作品の本棚">
-                      {groupShelfRows(shelfWorks).map((row, rowIndex) => (
-                        <div key={`shelf-${rowIndex}`} className="overflow-x-auto overscroll-x-contain pb-1" aria-label={`${rowIndex + 1}段目の本棚`}>
-                          <div className="flex min-w-max items-end gap-1.5 px-2 pt-3">
+                    <div ref={shelfRef} className="space-y-2" aria-label="作品の本棚">
+                      {groupShelfRows(shelfWorks, capacity).map((row, rowIndex) => (
+                        <div key={`shelf-${rowIndex}`} className="min-w-0" aria-label={`${rowIndex + 1}段目の本棚`}>
+                          <div className="flex items-end gap-1">
                             {row.map((work, index) => {
                               const style = spineStyle(work, index + rowIndex * row.length);
                               const selected = isSelected(work.id);
                               const displayAuthor = formatAozoraAuthorDisplayName(work.author);
                               const authorLength = Array.from(displayAuthor).length;
-                              const authorFontSize = Math.max(8, 10 - Math.floor(Math.max(0, authorLength - 5) / 2));
-                              const authorMaxHeight = Math.min(style.height * 0.44, Math.max(40, authorLength * authorFontSize) + 4);
                               const titleLength = Array.from(work.title).length;
-                              const titleFontSize = titleLength > 20 ? 10 : titleLength > 15 ? 12 : titleLength > 10 ? 13 : 15;
-                              const titleMaxHeight = Math.max(44, style.height - authorMaxHeight - 48);
+                              const fullTitle = work.title + "　／　" + displayAuthor;
                               return (
                                 <button
                                   key={work.id}
@@ -955,13 +941,18 @@ export default function CreatePage() {
                                   onClick={(event) => showWorkDetails(work, event.currentTarget)}
                                   aria-label={`${work.title}、${displayAuthor || "作者情報なし"}${selected ? "、本に追加済み" : ""}。作品の詳細を開く`}
                                   aria-pressed={selected}
-                                  className="relative flex shrink-0 items-start justify-center overflow-hidden rounded-t-md border-x border-t border-black/20 px-2 pb-16 pt-3 text-left text-[#fff8e9] shadow-[2px_2px_5px_rgba(36,24,13,.28)] transition hover:-translate-y-1 hover:brightness-110 focus-visible:z-10 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
-                                  style={{ backgroundColor: style.backgroundColor, height: style.height, width: style.width }}
+                                  title={fullTitle}
+                                  onMouseEnter={()=>setCaption(fullTitle)} onMouseLeave={()=>setCaption("")}
+                                  onFocus={()=>setCaption(fullTitle)} onBlur={()=>setCaption("")}
+                                  className="relative flex min-w-0 max-w-24 flex-1 items-stretch justify-center gap-1 overflow-hidden rounded-t border border-black/20 px-1 py-3 text-[#fff8e9] shadow-md transition hover:-translate-y-1 focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-amber-800"
+                                  style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 172px, 46vw), 232px) - ${style.height}px)` }}
                                 >
                                   <span aria-hidden="true" className="absolute inset-y-0 left-1 w-px bg-white/20" />
                                   {selected && <span aria-hidden="true" className="absolute left-1 top-1 grid size-5 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
-                                  <span aria-hidden="true" className="overflow-hidden text-ellipsis whitespace-nowrap text-center font-semibold leading-5 [text-orientation:upright] [writing-mode:vertical-rl]" style={{ maxHeight: titleMaxHeight, fontSize: titleFontSize }} title={work.title}>{work.title}</span>
-                                  <span aria-hidden="true" className="absolute bottom-1 right-1 overflow-hidden text-ellipsis whitespace-nowrap leading-3 [text-orientation:upright] [writing-mode:vertical-rl]" title={displayAuthor} style={{ maxHeight: authorMaxHeight, fontSize: authorFontSize }}>{displayAuthor}</span>
+                                  <span aria-hidden="true" title={displayAuthor} className="max-w-[38%] overflow-hidden text-right text-xs leading-tight text-[#fff5dc] [writing-mode:vertical-rl] [overflow-wrap:anywhere]"
+                                    style={{whiteSpace: authorLength <= 9 ? "nowrap" : "normal"}}>{displayAuthor}</span>
+                                  <span aria-hidden="true" title={work.title} className="max-w-[60%] overflow-hidden text-left font-serif font-semibold leading-tight tracking-wide [writing-mode:vertical-rl] [overflow-wrap:anywhere]"
+                                    style={{fontSize: titleLength > 14 ? "0.8125rem" : titleLength > 8 ? "0.9375rem" : "1.0625rem"}}>{work.title}</span>
                                 </button>
                               );
                             })}
@@ -969,6 +960,7 @@ export default function CreatePage() {
                           <div aria-hidden="true" className="h-3 rounded-sm border-t-2 border-[#bd9a69] bg-gradient-to-b from-[#9a7145] to-[#76512d] shadow-[0_5px_6px_rgba(50,31,13,.25)]" />
                         </div>
                       ))}
+                      <p className="min-h-5 text-sm text-stone-800 [overflow-wrap:anywhere]">{caption || "背表紙を選ぶと、作品の詳細を読めます。"}</p>
                     </div>
                   ) : <p className="rounded-xl bg-white/70 p-5 text-stone-600">本棚に表示できる作品がありません。</p>}
                   {shelfError && <p className="mt-3 text-sm text-red-800" role="alert">{shelfError}</p>}

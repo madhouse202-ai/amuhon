@@ -87,8 +87,10 @@ test("bookshelf, kana index, translator details, and spine layout work on deskto
       await longSpine.waitFor();
       assert.match(await longSpine.getAttribute("aria-label"), /表示試験用のとても長い著者名/);
       const longAuthor = longSpine.locator('[title="表示試験用のとても長い著者名"]');
-      assert.equal(await longAuthor.evaluate((element) => getComputedStyle(element).whiteSpace), "nowrap");
-      assert.equal(await longAuthor.evaluate((element) => getComputedStyle(element).fontSize), "8px");
+      assert.equal(await longAuthor.evaluate((element) => getComputedStyle(element).whiteSpace), "normal");
+      assert.ok(await longAuthor.evaluate((element) => parseFloat(getComputedStyle(element).fontSize) >= 12));
+      await longSpine.focus();
+      await page.getByText(longNameWork.title+"　／　"+longNameWork.author,{exact:true}).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `horizontal overflow at ${viewport.width}px`);
 
       await spine.click();

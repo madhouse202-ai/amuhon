@@ -56,10 +56,10 @@ test("work discovery opens on real author and work shelves while keeping search 
   assert.match(createPage, /作品一覧/);
   assert.match(createPage, /検索する/);
   assert.match(createPage, /ほかの本棚を見る/);
-  assert.match(createPage, /groupShelfRows\(shelfWorks\)/);
-  assert.match(createPage, /white-space:nowrap|whitespace-nowrap/);
+  assert.match(createPage, /groupShelfRows\(shelfWorks, capacity\)/);
+  assert.match(createPage, /ResizeObserver/);
   assert.doesNotMatch(createPage, /max-h-12[^\n]*work\.author/);
-  assert.match(createPage, /aria-label=\{`\$\{work\.title\}、\$\{work\.author/);
+  assert.match(createPage, /aria-label=\{`\$\{work\.title\}、\$\{displayAuthor/);
   assert.match(createPage, /KanaIndex label="作家一覧の五十音索引"/);
   assert.match(createPage, /KanaIndex label="作品一覧の五十音索引"/);
   assert.match(createPage, /availableLetters/);
