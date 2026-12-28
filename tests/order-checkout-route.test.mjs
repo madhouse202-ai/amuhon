@@ -723,7 +723,14 @@ function preprintCheckout(t, options={}) {
     if(url.startsWith("https://mock-project.supabase.co/rest/v1/rpc/")){
       const args=JSON.parse(init.body);
       switch(url.split("/").at(-1)){
-        case "amuhon_preprint_status":return Response.json({state:options.proof??"ready",deliveryConfirmed:true,digest});
+        case "amuhon_checkout_preflight":
+          state.probes=(state.probes??0)+1;
+          assert.equal(args.p_account_id,account);
+          assert.equal(args.p_live,false);
+          if(options.outage)throw Error("mock unavailable");
+          return Response.json({orderId:ORDER_ID,livemode:false,state:options.proof??"ready",deliveryConfirmed:true,
+            digest:options.changed && state.probes>1?"f".repeat(64):digest,
+            paid:options.settled===true || (state.probes>1 && (options.resume==="paid" || options.race===true)),...options.invalidProof});
         case "amuhon_check_payment_environment":return Response.json({matched:true});
         case "amuhon_checkout_redirect_allowed":return Response.json({allowed:!options.heldDuringRedirect});
         case "amuhon_resume_context":
@@ -739,7 +746,9 @@ function preprintCheckout(t, options={}) {
           state.renew=args;
           return Response.json({...base,state:"reserved"});
         case "check_amuhon_order_commercial_rights_v1":return Response.json({approved:!options.stopped});
-        case "get_amuhon_order_rights_snapshot_v1":return Response.json({works:[LEGACY_ORDER_WORK]});
+        case "get_amuhon_order_rights_snapshot_v1":
+          state.snapshots=(state.snapshots??0)+1;
+          return Response.json(options.race?null:{works:[LEGACY_ORDER_WORK]});
         case "get_amuhon_stripe_checkout_allowed_hosts_v1":return Response.json({hosts:["checkout.stripe.com"]});
         case "begin_amuhon_order_checkout_v3":
           state.begins.push(args);
@@ -792,6 +801,24 @@ function preprintCheckout(t, options={}) {
   });
   t.after(()=>assert.deepEqual(state.unexpected,[]));
   return {...{attemptId,account,digest},state,send:(opts)=>checkoutPost(request(opts),{params:Promise.resolve({id:ORDER_ID})})};
+}
+
+for(const [label,options,success] of [
+  ["paid",{settled:true},true],["payment during snapshot",{race:true},true],
+  ["wrong edition on retry",{race:true,changed:true},false],["lookup failure",{outage:true},false],
+  ["wrong mode",{settled:true,invalidProof:{livemode:true}},false],
+  ["wrong order",{settled:true,invalidProof:{orderId:"other"}},false],
+  ["malformed payment",{invalidProof:{paid:"true"}},false],
+]){
+  test("preprint paid preflight: "+label,async t=>{
+    const {send,state}=preprintCheckout(t,options);
+    const response=await send();
+    // A missing rights snapshot remains a 503 unless the same edition is positively paid.
+    assert.equal(response.status,success?200:options.changed?503:409);
+    if(success)assert.deepEqual(await response.json(),{alreadyPaid:true});
+    assert.equal(state.snapshots??0,options.race?1:0);
+    assert.equal(state.posts.length+state.records.length+state.begins.length,0);
+  });
 }
 
 test("preprint reserves, claims and records the same edition and intent, reload reuses it",async t=>{

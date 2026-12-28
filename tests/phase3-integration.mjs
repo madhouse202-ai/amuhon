@@ -76,12 +76,14 @@ export async function integration(dockerArgs,fixture,full){
   const request=()=>new Request(origin+"/api/orders/"+id+"/status",{method:"POST",
     headers:{origin,cookie:"amuhon_order_upload_"+id+"="+token,"content-type":"application/json"},body:"{}"});
   const read=async()=> (await status(request(),ctx)).json();
+  let snapshots=0;
   let session,posts=0,identity=account;
   globalThis.fetch=async(url,init)=>{
     if(full && String(url).startsWith("https://www.aozora.gr.jp/"))return full.fetchCatalog(url);
     if(url==="/api/orders/"+id+"/status")return status(request(),ctx);
     if(url.startsWith(db+"/rest/v1/rpc/")){
       const name=url.split("/").at(-1);
+      if(name==="get_amuhon_order_rights_snapshot_v1"||name==="check_amuhon_order_commercial_rights_v1")snapshots++;
       if(!full && name==="check_amuhon_order_commercial_rights_v1")return Response.json({approved:true});
       if(!full && name==="get_amuhon_order_rights_snapshot_v1")return Response.json({works:[{id:"1"}]});
       if(!full && name==="get_amuhon_stripe_checkout_allowed_hosts_v1")return Response.json({hosts:["checkout.stripe.com"]});
@@ -222,17 +224,26 @@ export async function integration(dockerArgs,fixture,full){
     assert.equal(state.pageCount,24);
     assert.equal(state.canCheckout,true);
     const start=async()=>{const res=await checkout(request(),ctx);assert.equal(res.status,200);return res.json();};
+    let checked=false;
     const checkPaidRetry=async()=>{
-      if(!full)return assert.equal((await start()).alreadyPaid,true);
-      const before=posts;
-      const res=await checkout(request(),ctx);
-      assert.equal(posts,before);
-      if(res.status===200)return assert.equal((await res.json()).alreadyPaid,true);
-      assert.equal(res.status,503);
-      assert.match(JSON.stringify(await res.json()),/注文の作品情報を確認できません/);
-      assert.equal(await rpc("get_amuhon_order_rights_snapshot_v1",owner),null);
-      console.warn("FINDING paid Checkout retry blocked by rights snapshot (503), no new Stripe POST");
-      process.exitCode=1;
+      const before=[posts,snapshots];
+      const fingerprint=()=>query("md5((select row_to_json(o)::text from amuhon_orders o where id="+literal(id)+") || (select json_agg(a order by seq)::text from amuhon_checkout_attempts a where order_id="+literal(id)+"))");
+      const saved=await fingerprint();
+      if(!checked){
+        const other=request();
+        other.headers.set("cookie","amuhon_order_upload_"+id+"="+"b".repeat(43));
+        assert.equal((await checkout(other,ctx)).status,409);
+        assert.equal(await rpc("amuhon_checkout_preflight",{...owner,...binding,p_live:!live}),null);
+        assert.equal(await rpc("amuhon_checkout_preflight",{...owner,...binding,p_account_id:"acct_other"}),null);
+        assert.equal(await query("has_function_privilege('authenticated','amuhon_checkout_preflight(uuid,text,text,boolean)','execute')"),false);
+        const [a,b]=await Promise.all([start(),start()]);
+        assert.deepEqual(a,{alreadyPaid:true});
+        assert.deepEqual(b,a);
+        checked=true;
+      }
+      assert.deepEqual(await start(),{alreadyPaid:true});
+      assert.deepEqual([posts,snapshots],before);
+      assert.equal(await fingerprint(),saved);
     };
     for(const [key,value] of [["VERCEL_ENV",live?"preview":"production"],
       [live?"STRIPE_LIVE_WEBHOOK_SECRET":"STRIPE_WEBHOOK_SECRET",""],

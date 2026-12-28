@@ -57,7 +57,8 @@ select md5(string_agg(x,E'\\n' order by x)) from (
 `;
 if(!process.argv[2]){
  const fresh=run(bootstrap+migrations(files)+inspect);
- const upgrade=run(bootstrap+migrations(files.slice(0,-6))+seed+migrations(files.slice(-6))+compare+inspect);
+ const firstReview=files.findIndex(f=>f.startsWith("20261227000100"));
+ const upgrade=run(bootstrap+migrations(files.slice(0,firstReview))+seed+migrations(files.slice(firstReview))+compare+inspect);
  if(!/^[a-f0-9]{32}$/.test(fresh)||fresh!==upgrade)throw Error("schema mismatch");
  console.log("PASS",files.length,"fresh and upgrade");
  } else if(process.argv[2]==="--historical"){

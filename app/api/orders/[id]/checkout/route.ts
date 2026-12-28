@@ -101,14 +101,30 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   const tokenHash = hashOrderUploadToken(token);
   const preprint = preprintEnabled();
+  const account = paymentAccount();
+  const owner = { p_order_id: orderId, p_upload_token_hash: tokenHash };
   let digest = "";
+  const readProof = async () => {
+    const proof = await callOrderRpc(supabase, "amuhon_checkout_preflight", {
+      ...owner, p_account_id: account, p_live: stripe.livemode,
+    }).catch(() => null);
+    const row = proof?.data;
+    if (!proof?.ok || row?.orderId !== orderId || row.livemode !== stripe.livemode ||
+        row.state !== "ready" || row.deliveryConfirmed !== true || typeof row.paid !== "boolean" ||
+        typeof row.digest !== "string" || !/^[a-f0-9]{64}$/.test(row.digest) ||
+        (digest && digest !== row.digest)) return null;
+    return { digest: row.digest, paid: row.paid };
+  };
+  const paymentChanged = () => fail("入金状況を確認できません。再決済せず、注文状況をご確認ください。", 409);
+  const confirmPaid = async () => !preprint || (await readProof())?.paid ? alreadyPaid() : paymentChanged();
   try {
     if (preprint) {
-      if (!paymentAccount()) return fail("決済環境が一致しません。", 503);
-      const proof = await callOrderRpc(supabase, "amuhon_preprint_status", { p_order_id: orderId, p_upload_token_hash: tokenHash });
-      if (!proof.ok || proof.data?.state !== "ready" || proof.data.deliveryConfirmed !== true) return fail("印刷データを確認できません。", 409);
-      if (typeof proof.data.digest !== "string" || !/^[a-f0-9]{64}$/.test(proof.data.digest)) return fail("注文版を確認できません。", 409);
-      digest = proof.data.digest;
+      if (!account || !/^acct_[A-Za-z0-9]+$/.test(account)) return paymentChanged();
+      const proof = await readProof();
+      if (!proof) return paymentChanged();
+      digest = proof.digest;
+      // Only redirect to the authenticated status screen. No fulfillment decision here.
+      if (proof.paid) return alreadyPaid();
     }
     const rights = await callOrderRpc(supabase, "check_amuhon_order_commercial_rights_v1", {
       p_order_id: orderId,
@@ -125,6 +141,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const snapshotWorks = storedRightsSnapshot.data?.works;
     if (!storedRightsSnapshot.ok || !Array.isArray(snapshotWorks) || snapshotWorks.length < 1 || snapshotWorks.length > 100 ||
         !snapshotWorks.every(isRecord)) {
+      // Payment may have committed between preflight and the unpaid-only snapshot.
+      if (preprint && (await readProof())?.paid) return alreadyPaid();
       return fail("注文の作品情報を確認できません。決済は開始していません。", 503);
     }
     const hasOfficialSnapshots = snapshotWorks.some((work) => "catalogRights" in work);
@@ -169,8 +187,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const trustedHosts = allowlist.hosts;
 
   let begin: Awaited<ReturnType<typeof callOrderRpc>>;
-  const account = paymentAccount();
-  const owner = { p_order_id: orderId, p_upload_token_hash: tokenHash };
   const start = { ...owner, p_checkout_attempt_id: randomUUID(), p_livemode: stripe.livemode };
   const redirectIfCurrent = async (url: string, sessionId: string) => {
     if (preprint) {
@@ -186,7 +202,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (preprint) {
       if (!account || !/^acct_[A-Za-z0-9]+$/.test(account)) return fail("決済先の設定を確認できません。", 503);
       const resume=await inspectResume(supabase,owner,digest,true);
-      if (resume.state==="paid" || resume.paid) return alreadyPaid();
+      if (resume.state==="paid" || resume.paid) return confirmPaid();
       if (resume.state==="review") return fail("運営者が入金記録を確認します。再決済は不要です。",409);
       if (resume.state==="unknown" || resume.state==="pending")
         return fail("お支払いを確認中です。再決済せず、注文状況をご確認ください。",409);
@@ -217,7 +233,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("注文の決済条件を確認できませんでした。時間をおいて再試行してください。", 502);
   }
   if (!begin.ok || !begin.data) return fail("この注文は決済を開始できません。ファイル検証・ページ数・価格を確認してください。", 409);
-  if (begin.data.state === "paid" && begin.data.orderId===orderId && begin.data.livemode===stripe.livemode) return alreadyPaid();
+  if (begin.data.state === "paid" && begin.data.orderId===orderId && begin.data.livemode===stripe.livemode) return confirmPaid();
   try {
     const rightsAfterBegin = await callOrderRpc(supabase, "check_amuhon_order_commercial_rights_v1", {
       p_order_id: orderId,
@@ -410,7 +426,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return fail("決済画面は作成されましたが、注文への記録を確認できませんでした。注文状況を確認してください。", 503);
     }
     if (recorded.data?.state === "paid") {
-      return Response.json({ alreadyPaid: true }, { headers: { "Cache-Control": "no-store" } });
+      return confirmPaid();
     }
     if (preprint && (recorded.data?.sessionId !== sessionId || recorded.data.checkoutUrl !== checkoutUrl ||
         recorded.data.livemode !== stripe.livemode)) return fail("注文への決済記録を確認できません。",503);
