@@ -70,7 +70,7 @@ test("private PDF adapter is staging-pinned and requests only the explicit order
     coverPngSizeBytes: 1300,
   }), "succeeded");
   await adapter.putIfAbsent({ key: `${ORDER_ID}/${LEASE_ID}/body.pdf`, bytes: Buffer.from("pdf"), contentType: "application/pdf" });
-  await adapter.removeIfPresent({ key: `${ORDER_ID}/${LEASE_ID}/body.pdf` });
+  assert.equal(adapter.removeIfPresent, undefined);
 
   const rpcCalls = calls.filter((call) => call.url.includes("/rest/v1/rpc/"));
   assert.deepEqual(rpcCalls.map((call) => new URL(call.url).pathname.split("/").at(-1)), [
@@ -98,7 +98,6 @@ test("private PDF adapter rejects non-staging configuration and cross-order obje
     assert.throws(() => createSupabasePdfRenderQueueAdapter(env, fetchImpl, { privateStagingOrderId: ORDER_ID }), /pdf_render_queue_adapter_error/);
   }
   const adapter = createSupabasePdfRenderQueueAdapter(stagingWorkerEnv(), fetchImpl, { privateStagingOrderId: ORDER_ID });
-  await assert.rejects(adapter.removeIfPresent({ key: `${OTHER_ORDER_ID}/${LEASE_ID}/body.pdf` }), /pdf_render_queue_adapter_error/);
   await assert.rejects(adapter.fail(OTHER_ORDER_ID, LEASE_ID, "worker_unavailable"), /pdf_render_queue_adapter_error/);
   assert.equal(calls, 0);
 });

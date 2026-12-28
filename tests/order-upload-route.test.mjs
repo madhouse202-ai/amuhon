@@ -127,7 +127,7 @@ test("same files can be retried idempotently after the database already finalize
   assert.equal(calls.some((url) => url.includes("/storage/v1/object/")), false);
 });
 
-test("failed second object upload triggers best-effort deletion and releases the lease", async () => {
+test("failed second object upload retains private data and releases the lease", async () => {
   const { bodyPdf, coverPng } = await fixture();
   const calls = [];
   const response = await invoke(uploadRequest({ bodyPdf, coverPng }), async (input, init = {}) => {
@@ -141,7 +141,7 @@ test("failed second object upload triggers best-effort deletion and releases the
     throw new Error("unexpected request");
   });
   assert.equal(response.status, 502);
-  assert.equal(calls.some(({ url, init }) => url.includes("/storage/v1/object/") && init.method === "DELETE"), true);
+  assert.equal(calls.some(({ url, init }) => url.includes("/storage/v1/object/") && init.method === "DELETE"), false);
   assert.equal(calls.some(({ url }) => url.includes("abort_amuhon_order_asset_upload")), true);
 });
 

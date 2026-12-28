@@ -87,7 +87,15 @@ const fixture = [
 ];
 const dockerArgs=["run","--pull","never","--rm","-i","--network","none","--user","postgres","--entrypoint","bash","postgres:17","-ec",
   'export PGDATA=/tmp/pg; initdb -A trust --no-locale -E UTF8 >/dev/null; pg_ctl -o "-k /tmp -h localhost" -l /tmp/db.log -w start >/dev/null; psql -h /tmp -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=terse'];
-if (phase3) {
+if (process.argv[2]==="--cleanup") {
+  const input=readFileSync("tests/legacy-cleanup-disabled.sql","utf8")
+    .replace(/-- original (\d+) (\w+)/g,(_,version,name)=>
+      sql(version,"create or replace function public."+name+"(","$;")+"$;")
+    .replace("-- apply block",()=>sql("20261227000600"));
+  const result=spawnSync("docker",dockerArgs,{input,stdio:["pipe","inherit","inherit"]});
+  if(result.status!==0) process.exit(1);
+  console.log("PASS PG17 legacy cleanup paths disabled");
+} else if (phase3) {
   const {integration}=await import("./phase3-integration.mjs");
   await integration(dockerArgs,fixture.join("\n"));
 } else {

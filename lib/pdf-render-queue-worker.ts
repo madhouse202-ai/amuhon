@@ -58,7 +58,6 @@ export interface PdfRenderQueueStorage {
     bytes: Uint8Array;
     contentType: "application/pdf" | "image/png";
   }): Promise<void>;
-  removeIfPresent(input: { key: string }): Promise<void>;
 }
 
 export type PdfRenderQueueDependencies = {
@@ -73,7 +72,6 @@ export type PdfRenderQueueDependencies = {
 export type PdfRenderQueueResult =
   | { status: "idle" | "succeeded" | "busy" | "lease_expired" | "lease_lost" | "finalization_unknown" | "rights_stopped" }
   | { status: "retry_queued" | "terminal_failure" | "failure_recording_pending"; errorCode: PdfRenderErrorCode }
-  | { status: "artifact_cleanup_pending" }
   | { status: "claim_failed" | "claim_contract_mismatch" | "internal_failure" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -116,11 +114,7 @@ export function createPdfRenderQueueWorker(dependencies: PdfRenderQueueDependenc
     }
   }
 
-  async function removeUncommittedObjects(keys: string[]): Promise<boolean> {
-    const results = await Promise.allSettled(keys.map((key) => dependencies.storage.removeIfPresent({ key })));
-    return results.every((result) => result.status === "fulfilled");
-  }
-
+  // A failed lease does not prove that storage objects can be deleted.
   async function runOnce(): Promise<PdfRenderQueueResult> {
     if (running) return { status: "busy" };
     running = true;
@@ -190,24 +184,16 @@ export function createPdfRenderQueueWorker(dependencies: PdfRenderQueueDependenc
         await dependencies.storage.putIfAbsent({ key: bodyObjectKey, bytes: assets.bodyPdfBytes, contentType: "application/pdf" });
       } catch {
         const failure = await recordFailure(job, "storage_unavailable");
-        return await removeUncommittedObjects([bodyObjectKey, coverObjectKey])
-          ? failure
-          : { status: "artifact_cleanup_pending" };
+        return failure;
       }
-      if (expired()) return await removeUncommittedObjects([bodyObjectKey])
-        ? { status: "lease_expired" }
-        : { status: "artifact_cleanup_pending" };
+      if (expired()) return { status: "lease_expired" };
       try {
         await dependencies.storage.putIfAbsent({ key: coverObjectKey, bytes: assets.coverPngBytes, contentType: "image/png" });
       } catch {
         const failure = await recordFailure(job, "storage_unavailable");
-        return await removeUncommittedObjects([bodyObjectKey, coverObjectKey])
-          ? failure
-          : { status: "artifact_cleanup_pending" };
+        return failure;
       }
-      if (expired()) return await removeUncommittedObjects([bodyObjectKey, coverObjectKey])
-        ? { status: "lease_expired" }
-        : { status: "artifact_cleanup_pending" };
+      if (expired()) return { status: "lease_expired" };
 
       const commit: PdfRenderCommit = {
         orderId: job.orderId,
@@ -225,9 +211,6 @@ export function createPdfRenderQueueWorker(dependencies: PdfRenderQueueDependenc
         if (completion === "succeeded") return { status: "succeeded" };
         if (completion !== "rights_stopped" && completion !== "rights_ineligible") {
           return { status: "finalization_unknown" };
-        }
-        if (!await removeUncommittedObjects([bodyObjectKey, coverObjectKey])) {
-          return { status: "artifact_cleanup_pending" };
         }
         return completion === "rights_stopped"
           ? { status: "rights_stopped" }

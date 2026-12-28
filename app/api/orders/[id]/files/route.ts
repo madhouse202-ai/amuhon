@@ -168,23 +168,6 @@ async function uploadObject(baseUrl: URL, credential: SupabaseServiceCredential,
   });
 }
 
-async function deleteObjects(baseUrl: URL, credential: SupabaseServiceCredential, paths: string[]) {
-  if (!paths.length) return;
-  try {
-    await fetch(`${baseUrl.origin}/storage/v1/object/${BUCKET}`, {
-      method: "DELETE",
-      headers: createSupabaseServiceHeaders(credential, {
-        "Content-Type": "application/json",
-      }),
-      body: JSON.stringify({ prefixes: paths }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-    });
-  } catch {
-    // The deterministic per-order paths can be retried or removed by operations cleanup.
-  }
-}
-
 async function abortLease(baseUrl: URL, credential: SupabaseServiceCredential, orderId: string, tokenHash: string, leaseId: string) {
   try {
     await rpc(baseUrl, credential, "abort_amuhon_order_asset_upload", {
@@ -310,7 +293,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     // rolled back. A 5xx, transport failure, or malformed success is ambiguous:
     // never delete objects that may already be referenced by a committed row.
     if (finished && !finished.response.ok && finished.response.status < 500) {
-      await deleteObjects(config.url, config.serviceCredential, [bodyPath, coverPath]);
       await abortLease(config.url, config.serviceCredential, orderId, tokenHash, leaseId);
       const detail = typeof finished.data?.message === "string" ? finished.data.message : "";
       return fail(detail === "UPLOAD_LEASE_EXPIRED"
@@ -320,7 +302,6 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return fail("保存結果を確認できませんでした。同じファイルで再試行してください。処理中の場合は数分待ってください。", 503, { "Retry-After": "30" });
   } catch {
     if (!finalizationStarted) {
-      await deleteObjects(config.url, config.serviceCredential, [bodyPath, coverPath]);
       await abortLease(config.url, config.serviceCredential, orderId, tokenHash, leaseId);
       return fail("ファイルを非公開ストレージへ保存できませんでした。時間をおいて再試行してください。", 502);
     }

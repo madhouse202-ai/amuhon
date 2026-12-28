@@ -341,7 +341,7 @@ test("ambiguous completion response is not marked failed or retried under the sa
   assert.equal(calls.uploads.length, 2);
 });
 
-test("an ineligible completion does not link order assets and deletes only the current lease objects", async () => {
+test("an ineligible completion does not link order assets and retains the private objects", async () => {
   const { deps, calls } = makeDeps({ rpc: {
     claim: async () => claimed,
     fail: async (...args) => { calls.failures.push(args); return true; },
@@ -351,12 +351,10 @@ test("an ineligible completion does not link order assets and deletes only the c
   assert.equal(calls.uploads.length, 2);
   assert.equal(calls.commits.length, 1);
   assert.equal(calls.failures.length, 0);
-  assert.deepEqual(calls.deletions.map(({ key }) => key).sort(), [
-    `${orderId}/${leaseId}/body.pdf`, `${orderId}/${leaseId}/cover.png`,
-  ]);
+  assert.deepEqual(calls.deletions, []);
 });
 
-test("a manual stop recorded after claim requeues the job and removes both uncommitted objects", async () => {
+test("a manual stop recorded after claim requeues the job and retains both uncommitted objects", async () => {
   const { deps, calls } = makeDeps({ rpc: {
     claim: async () => claimed,
     fail: async (...args) => { calls.failures.push(args); return true; },
@@ -365,9 +363,7 @@ test("a manual stop recorded after claim requeues the job and removes both uncom
   assert.deepEqual(await createPdfRenderQueueWorker(deps).runOnce(), { status: "rights_stopped" });
   assert.equal(calls.commits.length, 1);
   assert.equal(calls.failures.length, 0);
-  assert.deepEqual(calls.deletions.map(({ key }) => key).sort(), [
-    `${orderId}/${leaseId}/body.pdf`, `${orderId}/${leaseId}/cover.png`,
-  ]);
+  assert.deepEqual(calls.deletions, []);
 });
 
 for (const reason of ["common policy suspended", "approved scope changed", "order rights snapshot invalidated"]) {
@@ -381,19 +377,10 @@ for (const reason of ["common policy suspended", "approved scope changed", "orde
       status: "terminal_failure", errorCode: "rights_ineligible",
     });
     assert.equal(calls.failures.length, 0);
-    assert.deepEqual(calls.deletions.map(({ key }) => key).sort(), [
-      `${orderId}/${leaseId}/body.pdf`, `${orderId}/${leaseId}/cover.png`,
-    ]);
+    assert.deepEqual(calls.deletions, []);
   });
 }
 
-test("failed cleanup after a definitive rights rejection stays private and reports a fixed pending state", async () => {
-  const { deps } = makeDeps({
-    rpc: { claim: async () => claimed, fail: async () => assert.fail("known completion result already released the lease"), complete: async () => "rights_ineligible" },
-    storage: { removeIfPresent: async () => { throw new Error("private storage response"); } },
-  });
-  assert.deepEqual(await createPdfRenderQueueWorker(deps).runOnce(), { status: "artifact_cleanup_pending" });
-});
 
 test("a later worker can reclaim an expired lease with a new lease-specific path", async () => {
   let state = "rendering";
@@ -466,7 +453,6 @@ test("Supabase queue adapter uses apikey only, fixed RPCs and create-only privat
     orderId, leaseId, bodyObjectKey: `${orderId}/${leaseId}/body.pdf`, coverObjectKey: `${orderId}/${leaseId}/cover.png`,
     bodyPdfPageCount: 88, bodyPdfSha256: sha(body), coverPngSha256: sha(cover), bodyPdfSizeBytes: body.length, coverPngSizeBytes: cover.length,
   }), "succeeded");
-  await adapter.removeIfPresent({ key: `${orderId}/${leaseId}/body.pdf` });
   for (const request of requests) {
     const headers = new Headers(request.init.headers);
     assert.equal(headers.get("apikey"), "sb_secret_test");
@@ -478,9 +464,7 @@ test("Supabase queue adapter uses apikey only, fixed RPCs and create-only privat
   assert.equal(new Headers(storage.init.headers).get("x-upsert"), "false");
   assert.match(storage.url, /amuhon-order-files/);
   const removal = requests.find((request) => request.init.method === "DELETE");
-  assert.ok(removal);
-  assert.equal(removal.url, "https://abcdefghijklmnopqrst.supabase.co/storage/v1/object/amuhon-order-files");
-  assert.deepEqual(JSON.parse(removal.init.body), { prefixes: [`${orderId}/${leaseId}/body.pdf`] });
+  assert.equal(removal, undefined);
 });
 
 test("Supabase queue adapter accepts v2 2-page jobs and rejects a v2 count mislabeled as legacy", async () => {
@@ -498,14 +482,8 @@ test("Supabase queue adapter accepts v2 2-page jobs and rejects a v2 count misla
   await assert.rejects(legacyAdapter.claim(900), /pdf_render_queue_adapter_error/);
 });
 
-test("Storage cleanup refuses arbitrary paths before making a network request", async () => {
-  let requestCount = 0;
-  const adapter = createSupabasePdfRenderQueueAdapter(envForAdapter(), async () => {
-    requestCount += 1;
-    return new Response(null, { status: 200 });
-  });
-  await assert.rejects(adapter.removeIfPresent({ key: "other-order/body.pdf" }), /pdf_render_queue_adapter_error/);
-  assert.equal(requestCount, 0);
+test("Storage adapter has no deletion capability", () => {
+  assert.equal(createSupabasePdfRenderQueueAdapter(envForAdapter()).removeIfPresent, undefined);
 });
 
 test("Storage conflict or server error is reduced to a fixed error without response-body disclosure", async () => {

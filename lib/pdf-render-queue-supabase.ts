@@ -266,32 +266,5 @@ export function createSupabasePdfRenderQueueAdapter(
             !digest.digest().equals(createHash("sha256").update(input.bytes).digest())) throw new PdfRenderQueueAdapterError();
       }
     },
-    async removeIfPresent(input) {
-      // Validate the entire lease-scoped object key before issuing a delete.
-      if (privateStagingOrderId !== undefined && input.key.split("/")[0] !== privateStagingOrderId) {
-        throw new PdfRenderQueueAdapterError();
-      }
-      objectUrl(validConfig, input.key);
-      let response: Response;
-      try {
-        response = await fetchImpl(`${validConfig.origin}/storage/v1/object/${PDF_RENDER_STORAGE_BUCKET}`, {
-          method: "DELETE",
-          headers: createSupabaseServiceHeaders(validConfig.credential, {
-            "content-type": "application/json",
-          }),
-          body: JSON.stringify({ prefixes: [input.key] }),
-          cache: "no-store",
-          redirect: "error",
-          signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
-        });
-      } catch {
-        throw new PdfRenderQueueAdapterError();
-      }
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new PdfRenderQueueAdapterError();
-      }
-      await response.body?.cancel().catch(() => undefined);
-    },
   };
 }
