@@ -26,13 +26,24 @@ insert into amuhon_orders(id,idempotency_key,status,customer,book_snapshot,body_
  amount_minor,currency,stripe_payment_id,stripe_checkout_livemode,stripe_checkout_session_id,stripe_checkout_expires_at)
 values(gen_random_uuid(),gen_random_uuid(),'paid','{}','{}',24,'body.pdf','cover.png',repeat('a',64),
  repeat('b',64),now(),1480,'JPY','pi_fixture',false,'cs_test_fixture',now());
+insert into amuhon_checkout_attempts(attempt_id,order_id,seq,livemode,request_version,edition_digest,
+ edition_lease,body_hash,cover_hash,pages,pricing_version,amount_yen,currency,started_at,expires_epoch,
+ retry_before,state,session_id,intent_id)
+select gen_random_uuid(),id,1,false,2,repeat('d',64),gen_random_uuid(),body_pdf_sha256,cover_png_sha256,
+ body_pdf_page_count,pricing_version,amount_minor,currency,now(),extract(epoch from now())::bigint,
+ now(),'paid',stripe_checkout_session_id,stripe_payment_id from amuhon_orders;
+update amuhon_orders o set checkout_attempt_seq=1,stripe_checkout_attempt_id=a.attempt_id,stripe_checkout_started_at=a.started_at
+ from amuhon_checkout_attempts a where o.id=a.order_id;
+create temp table saved_attempts as table amuhon_checkout_attempts;
 create temp table saved_orders as table amuhon_orders;
 create temp table saved_rights as table amuhon_aozora_rights_catalog_works;
 `;
 const compare=`
 do $$
 begin
- if exists(table saved_orders except all table amuhon_orders) or exists(table amuhon_orders except all table saved_orders)
+ if exists(table saved_attempts except all table amuhon_checkout_attempts)
+ or exists(table amuhon_checkout_attempts except all table saved_attempts)
+ or exists(table saved_orders except all table amuhon_orders) or exists(table amuhon_orders except all table saved_orders)
  or exists(table saved_rights except all table amuhon_aozora_rights_catalog_works)
  or exists(table amuhon_aozora_rights_catalog_works except all table saved_rights)
  then raise exception 'fixture changed'; end if;
@@ -45,6 +56,9 @@ begin
  or has_function_privilege('service_role','purge_expired_amuhon_order_drafts()','execute')
  or has_function_privilege('anon','get_amuhon_admin_order_detail(uuid,text,boolean)','execute')
  or not has_function_privilege('service_role','get_amuhon_admin_order_detail(uuid,text,boolean)','execute')
+ or has_table_privilege('authenticated','amuhon_dispute_events','select')
+ or has_function_privilege('anon','amuhon_capture_dispute(text,text,boolean,text,text,bigint,boolean)','execute')
+ or not has_function_privilege('service_role','amuhon_capture_dispute(text,text,boolean,text,text,bigint,boolean)','execute')
  or exists(select from amuhon_payment_environment)
  then raise exception 'guard'; end if;
 end $$;
@@ -60,7 +74,10 @@ if(!process.argv[2]){
  const firstReview=files.findIndex(f=>f.startsWith("20261227000100"));
  const upgrade=run(bootstrap+migrations(files.slice(0,firstReview))+seed+migrations(files.slice(firstReview))+compare+inspect);
  if(!/^[a-f0-9]{32}$/.test(fresh)||fresh!==upgrade)throw Error("schema mismatch");
- console.log("PASS",files.length,"fresh and upgrade");
+ const prior=files.findIndex(f=>f.startsWith("20261227000800"));
+ const current=run(bootstrap+migrations(files.slice(0,prior))+seed+migrations(files.slice(prior))+compare+inspect);
+ if(current!==fresh)throw Error("previous release mismatch");
+ console.log("PASS",files.length,"fresh and upgrade from",firstReview,"and",prior);
  } else if(process.argv[2]==="--historical"){
  // Same numbers with their original contents, as if already applied.
  const old=files.map(f=>{
