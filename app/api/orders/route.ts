@@ -1,4 +1,5 @@
-import { freezeEdition } from "../../../lib/preprint-source.ts";
+import { freezeEdition, measureEditionText } from "../../../lib/preprint-source.ts";
+import { MAX_SOURCE_JSON_BYTES } from "../../../lib/print-limits.ts";
 import { after } from "next/server.js";
 import { wakePreprint } from "../../../lib/preprint-wake.ts";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -206,13 +207,15 @@ export async function POST(request: Request) {
   }
   const sources: ReturnType<typeof freezeEdition>[] = [];
   let sourceSize = 0;
+  let textBytes = 0;
   let requestPayload: Omit<OrderDraftRequest,"customer"> & {customer: OrderDraftRequest["customer"] | null};
   try {
     const resolved = await resolveAozoraWorkEditionsWithCatalog(bookSelection.workIds, fetch, true,
       preprint ? (bytes, type, index) => {
         const frozen = freezeEdition(bytes, type);
         sourceSize += frozen.gzip.length + 200;
-        if (sourceSize > 4 * 1024 * 1024) throw new Error("source_limit");
+        if (sourceSize > MAX_SOURCE_JSON_BYTES) throw new Error("source_limit");
+        textBytes=measureEditionText(bytes,frozen.encoding,textBytes).total;
         sources[index] = frozen;
       } : undefined);
     if (preprint && Array.isArray(sourceHashes) && sources.some((item, i) => item.sha256 !== sourceHashes[i])) {
@@ -275,6 +278,8 @@ export async function POST(request: Request) {
       },
       declaredBodyPdfPageCount,
     };
+    if (Buffer.byteLength(JSON.stringify(requestPayload.book)) > MAX_BOOK_BYTES)
+      return errorResponse("確定書誌の合計容量を超えました。収録作品を減らしてください。",413);
   } catch (error) {
     if (error instanceof Error && error.message === "source_limit") return errorResponse("本文の保存上限を超えました。収録作品を減らしてください。", 413);
     return errorResponse("作品の利用条件を確認できません。入力内容は保存されていません。", 503);

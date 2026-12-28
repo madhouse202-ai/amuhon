@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { MAX_BOOK_BYTES } from "./book.ts";
+import { MAX_PRINT_BYTES } from "./print-asset-bytes.ts";
+import { MAX_SOURCE_JSON_BYTES } from "./print-limits.ts";
 import {
   createSupabaseServiceHeaders,
   getSupabaseServiceCredential,
@@ -15,8 +18,8 @@ import { LEGACY_BODY_LAYOUT_VERSION, isSubmissionPageCount, parseBodyLayoutVersi
 export const PDF_RENDER_STORAGE_BUCKET = "amuhon-order-files";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PROJECT_REF = /^[a-z0-9]{20}$/;
-// The order draft API caps the complete book snapshot at 256 KiB; allow JSON
-// encoding overhead without accepting an unbounded PostgREST response.
+// Only claims carry a full snapshot. Allow JSONB separator whitespace and lease fields.
+const CLAIM_LIMIT = 2 * MAX_BOOK_BYTES + 4096;
 const RPC_LIMIT = 512 * 1024;
 const RPC_TIMEOUT_MS = 15_000;
 const STORAGE_TIMEOUT_MS = 60_000;
@@ -153,7 +156,8 @@ export function createSupabasePdfRenderQueueAdapter(
       await response.body?.cancel().catch(() => undefined);
       throw new PdfRenderQueueAdapterError();
     }
-    return readJsonBounded(response, name === "read_amuhon_preprint_sources" ? 4 * 1024 * 1024 : RPC_LIMIT);
+    return readJsonBounded(response, name === "read_amuhon_preprint_sources" ? MAX_SOURCE_JSON_BYTES + 4096 :
+      name.startsWith("claim_") ? CLAIM_LIMIT : RPC_LIMIT);
   }
 
   return {
@@ -212,7 +216,7 @@ export function createSupabasePdfRenderQueueAdapter(
         throw new PdfRenderQueueAdapterError();
       }
       const expectedType = input.key.endsWith("/body.pdf") ? "application/pdf" : "image/png";
-      if (input.contentType !== expectedType || input.bytes.byteLength < 1 || input.bytes.byteLength > 40_000_000) {
+      if (input.contentType !== expectedType || input.bytes.byteLength < 1 || input.bytes.byteLength > MAX_PRINT_BYTES) {
         throw new PdfRenderQueueAdapterError();
       }
       let response: Response;

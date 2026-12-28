@@ -7,8 +7,7 @@ export type FinalPreviewWorkText = {
   text: string;
 };
 
-const MAX_TOTAL_WORK_TEXT_BYTES = 8_000_000;
-const MAX_SINGLE_WORK_TEXT_BYTES = 4_000_000;
+import { MAX_TOTAL_WORK_TEXT_BYTES, MAX_SINGLE_WORK_TEXT_BYTES } from "./print-limits.ts";
 
 /** Match browser-held public work text to the selected works and reject arbitrary or oversized payloads. */
 export function parseFinalPreviewWorkTexts(

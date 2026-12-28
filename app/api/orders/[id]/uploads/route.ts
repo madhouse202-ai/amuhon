@@ -14,6 +14,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const BUCKET = "amuhon-order-temp-files";
+import { MAX_PRINT_BYTES } from "../../../../../lib/print-asset-bytes.ts";
 const MAX_INTENT_BODY_BYTES = 1024;
 const RPC_TIMEOUT_MS = 12_000;
 const STORAGE_TIMEOUT_MS = 15_000;
@@ -330,7 +331,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       coverObjectKey: attempt.coverObjectKey,
       bodyUploadSignature,
       coverUploadSignature,
-      uploadMaxBytes: 40_000_000,
+      uploadMaxBytes: MAX_PRINT_BYTES,
       verified: false,
       ...(isTusAuthDiagnosticsEnabled()
         ? { diagnostics: { signerAndTusProjectMatch: isOrderTusProjectMatch(config.url.toString(), endpoint) } }

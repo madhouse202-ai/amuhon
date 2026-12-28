@@ -6,7 +6,7 @@ import { metadataLimit, AOZORA_TEXT_STYLES, type BookWork, type CatalogSourceMet
 const CATALOG_URL = "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip";
 const MAX_CATALOG_BYTES = 20 * 1024 * 1024;
 const MAX_CATALOG_CSV_CHARS = 100 * 1024 * 1024;
-const MAX_XHTML_BYTES = 8 * 1024 * 1024;
+import { MAX_XHTML_BYTES } from "./print-limits.ts";
 const CATALOG_CACHE_MS = 5 * 60 * 1000;
 
 export type AozoraCatalogContributor = {

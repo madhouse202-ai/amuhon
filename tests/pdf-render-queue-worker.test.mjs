@@ -35,6 +35,34 @@ const envForAdapter = () => ({
   SUPABASE_SECRET_KEY: "sb_secret_test",
   AMUHON_PDF_QUEUE_PROJECT_REF: "abcdefghijklmnopqrst",
 });
+
+test("capacity: bounded claim envelope, exact snapshot, text and per-file limits",async()=>{
+  const {MAX_BOOK_BYTES}=await import("../lib/book.ts");
+  const {MAX_PRINT_BYTES}=await import("../lib/print-asset-bytes.ts");
+  const {MAX_ORDER_ASSET_BYTES,assertOrderAssetSize}=await import("../lib/order-assets.ts");
+  const {checkedTextTotal}=await import("../lib/print-limits.ts");
+  const {parseLocalOrderPdfRequest}=await import("../lib/local-order-pdf-request.ts");
+  const snapshot={...bookSnapshot,padding:""};
+  snapshot.padding="x".repeat(MAX_BOOK_BYTES-Buffer.byteLength(JSON.stringify(snapshot)));
+  const adapter=createSupabasePdfRenderQueueAdapter({...envForAdapter(),AMUHON_PDF_QUEUE:"preprint-v1"},
+    async()=>Response.json({...claimed,bookSnapshot:snapshot}));
+  assert.equal((await adapter.claim(600)).bookSnapshot.padding.length,snapshot.padding.length);
+  const parse=()=>parseLocalOrderPdfRequest({book:snapshot,bodyPdfPageCount:88});
+  assert.ok(parse());
+  snapshot.padding+="x";
+  assert.equal(parse(),null);
+  snapshot.padding="x".repeat(3*MAX_BOOK_BYTES);
+  await assert.rejects(adapter.claim(600));
+  assert.equal(checkedTextTotal(4_000_000,4_000_000),8_000_000);
+  assert.throws(()=>checkedTextTotal(0,4_000_001));
+  assert.throws(()=>checkedTextTotal(7_999_999,2));
+  assert.equal(MAX_PRINT_BYTES,MAX_ORDER_ASSET_BYTES);
+  assertOrderAssetSize(MAX_PRINT_BYTES,"本文PDF");
+  for(const size of [0,MAX_PRINT_BYTES+1]){
+    assert.throws(()=>assertOrderAssetSize(size,"本文PDF"));
+    await assert.rejects(adapter.putIfAbsent({key:orderId+"/"+leaseId+"/body.pdf",bytes:{byteLength:size},contentType:"application/pdf"}));
+  }
+});
 const makeDeps = (overrides = {}) => {
   const calls = { uploads: [], deletions: [], failures: [], commits: [], renders: [] };
   const defaultStorage = {

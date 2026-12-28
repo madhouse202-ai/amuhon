@@ -21,8 +21,7 @@ import { getCurrentAozoraRightsPolicyBinding } from "../lib/aozora-rights-policy
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MAX_INPUT_BYTES = 9_000_000;
 const MAX_AOZORA_RESPONSE_BYTES = 8_500_000;
-const MAX_TOTAL_WORK_TEXT_BYTES = 8_000_000;
-const MAX_SINGLE_WORK_TEXT_BYTES = 4_000_000;
+import { MAX_TOTAL_WORK_TEXT_BYTES, MAX_SINGLE_WORK_TEXT_BYTES } from "../lib/print-limits.ts";
 const APP_START_TIMEOUT_MS = 30_000;
 const APP_STOP_TIMEOUT_MS = 5_000;
 const OUTPUT_ROOT = path.join(ROOT, "tmp", "pdf-renderer-worker");

@@ -5,7 +5,8 @@ import sharp from "sharp";
 import { calculateCoverLayout, isSubmissionPageCount } from "./production.ts";
 
 // Decimal 40 MB, kept below the Supabase Free project-wide 50 MB file cap.
-export const MAX_ORDER_ASSET_BYTES = 40_000_000;
+import { MAX_PRINT_BYTES } from "./print-asset-bytes.ts";
+export const MAX_ORDER_ASSET_BYTES = MAX_PRINT_BYTES;
 export const MAX_ORDER_UPLOAD_BODY_BYTES = MAX_ORDER_ASSET_BYTES * 2 + 128 * 1024;
 export const ORDER_UPLOAD_TOKEN_BYTES = 32;
 const A6_WIDTH_PT = 105 / 25.4 * 72;
@@ -25,7 +26,7 @@ export type ValidatedBodyPdf = { pageCount: number; sha256: string };
 export type ValidatedCoverPng = { width: number; height: number; sha256: string };
 
 export function assertOrderAssetSize(byteLength: number, assetName: "本文PDF" | "カバーPNG"): void {
-  if (!Number.isSafeInteger(byteLength) || byteLength < 0 || byteLength > MAX_ORDER_ASSET_BYTES) {
+  if (!Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > MAX_ORDER_ASSET_BYTES) {
     throw new Error(`${assetName}のファイルサイズが上限を超えています（40,000,000バイト／40MB）。`);
   }
 }
