@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import {createHash} from "node:crypto";
+import {verifiedPrintBlob} from "../lib/print-asset-bytes.ts";
 
 import {
   ADMIN_ASSET_BUCKET,
@@ -14,7 +16,8 @@ const ROOT = new URL("../", import.meta.url);
 const ORDER_ID = "2c7f94c7-c11e-4f19-a718-b66c0b31f047";
 const ADMIN_ID = "d9d71ea0-115c-4b26-8c1d-86bead2aecc4";
 const ORIGIN = "https://amuhon-test.supabase.co";
-const DIGEST = "a".repeat(64);
+const sample=Buffer.alloc(1024,7);
+const DIGEST = createHash("sha256").update(sample).digest("hex");
 
 function finalizedAsset(asset = "body_pdf", orderId = ORDER_ID) {
   const fileName = asset === "body_pdf" ? "body.pdf" : "cover.png";
@@ -22,6 +25,7 @@ function finalizedAsset(asset = "body_pdf", orderId = ORDER_ID) {
     storagePath: `${orderId}/${fileName}`,
     contentType: asset === "body_pdf" ? "application/pdf" : "image/png",
     sha256: DIGEST,
+    size:sample.length,
   };
 }
 
@@ -52,7 +56,7 @@ function routeHandler(overrides = {}) {
     requireAdmin: async () => ({ allowed: true, userId: ADMIN_ID }),
     authFailureResponse: (auth) => Response.json({ error: auth.reason }, { status: auth.status, headers: { "Cache-Control": "no-store" } }),
     createServiceClient: () => { clientRequests += 1; return { marker: "service-client" }; },
-    createSignedDownload: async (_client, orderId, asset) => ({ signedUrl: signedUrl(`${orderId}/${asset === "body_pdf" ? "body.pdf" : "cover.png"}`, asset === "body_pdf" ? "body.pdf" : "cover.png"), fileName: asset === "body_pdf" ? "body.pdf" : "cover.png" }),
+    createSignedDownload: async (_client, orderId, asset) => createSignedAdminAssetDownload(sourceFor(),ORIGIN,orderId,asset),
     recordUrlIssued: (event) => events.push(event),
     ...overrides,
   });
@@ -82,7 +86,9 @@ test("unauthenticated and non-admin requests are rejected before service-role ac
   assert.equal(unavailableResponse.headers.get("cache-control"), "no-store");
 });
 
-test("admin receives a no-store redirect to a 60-second private asset URL and an issuance audit event", async () => {
+test("admin gets verified download metadata and the exact bytes are rechecked after URL issuance", async t => {
+  let bytes=sample;
+  t.mock.method(globalThis,"fetch",async()=>new Response(bytes,{headers:{"Content-Type":"application/pdf"}}));
   let issued = null;
   const result = await createSignedAdminAssetDownload(sourceFor({
     createSignedUrl: async (path, ttl, fileName) => {
@@ -97,12 +103,15 @@ test("admin receives a no-store redirect to a 60-second private asset URL and an
 
   const route = routeHandler();
   const response = await get(route.handler);
-  assert.equal(response.status, 302);
-  assert.equal(response.body, null);
+  assert.equal(response.status, 200);
+  const download=await response.json();
+  assert.deepEqual(Buffer.from(await (await verifiedPrintBlob(download)).arrayBuffer()),sample);
+  bytes=Buffer.alloc(1024,8);
+  await assert.rejects(verifiedPrintBlob(download),/PRINT_HASH/);
   assert.equal(response.headers.get("cache-control"), "private, no-store, max-age=0");
   assert.equal(response.headers.get("pragma"), "no-cache");
   assert.equal(response.headers.get("referrer-policy"), "no-referrer");
-  assert.match(response.headers.get("location"), /token=test-token/);
+  assert.equal(response.headers.get("location"),null);
   assert.deepEqual(route.events, [{ adminUserId: ADMIN_ID, orderId: ORDER_ID, asset: "body_pdf" }]);
   assert.equal(JSON.stringify(route.events).includes("test-token"), false);
 
@@ -193,13 +202,42 @@ test("signing failures and malformed signed URLs return safe non-cacheable error
   }), ORIGIN, ORDER_ID, "body_pdf"));
 });
 
-test("the Vercel route and signing helper never download or buffer asset bytes", async () => {
+test("a hold or revision change during storage verification blocks URL release", async t=>{
+  t.mock.method(globalThis,"fetch",async()=>new Response(sample,{headers:{"Content-Type":"application/pdf"}}));
+  const file=await createSignedAdminAssetDownload(sourceFor(),ORIGIN,ORDER_ID,"body_pdf");
+  for(const changed of [null,{...file,identity:{...file.identity,sha256:"b".repeat(64)}}]){
+    let calls=0;
+    const route=routeHandler({createSignedDownload:async()=>calls++===0?file:changed});
+    assert.equal((await get(route.handler)).status,409);
+    assert.equal(route.events.length,0);
+  }
+});
+
+test("corruption, truncation, excess, unavailable object and size mismatch block release",async t=>{
+  const route=routeHandler();
+  let bytes;
+  t.mock.method(globalThis,"fetch",async()=>{
+    if(!bytes) throw Error("network");
+    return new Response(bytes,{headers:{"Content-Type":"application/pdf"}});
+  });
+  for(bytes of [undefined,Buffer.alloc(1024),Buffer.alloc(1023),Buffer.alloc(1025)]){
+    assert.equal((await get(route.handler)).status,502);
+  }
+  assert.equal(route.events.length,0);
+  assert.equal(await createSignedAdminAssetDownload(sourceFor({
+    getFinalizedAsset:async()=>({data:{...finalizedAsset(),size:999}}),
+    createSignedUrl:()=>assert.fail(),
+  }),ORIGIN,ORDER_ID,"body_pdf"),null);
+});
+
+test("the Vercel route never buffers or relays the file", async () => {
   const route = await readFile(new URL("app/api/admin/orders/[id]/files/[asset]/route.ts", ROOT), "utf8");
   const adminData = await readFile(new URL("lib/admin-data.ts", ROOT), "utf8");
   const helper = await readFile(new URL("lib/admin-asset-download.ts", ROOT), "utf8");
   assert.doesNotMatch(`${route}\n${adminData}\n${helper}`, /\.download\(|arrayBuffer\(|response\.body|getReader\(|file\.bytes|Uint8Array/);
   assert.match(helper, /storageInfo/);
   assert.match(helper, /createSignedUrl/);
-  assert.match(helper, /Location: download\.signedUrl/);
+  assert.match(helper, /await verifyStoredPrint\(download\)/);
+  assert.doesNotMatch(helper,/Location: download\.signedUrl/);
   assert.doesNotMatch(route, /console\.(?:info|log|error).*signedUrl|console\.(?:info|log|error).*token/i);
 });

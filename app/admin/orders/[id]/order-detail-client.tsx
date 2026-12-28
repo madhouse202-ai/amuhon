@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { calculateSpineWidthMm } from "../../../../lib/production.ts";
+import { verifiedPrintBlob } from "../../../../lib/print-asset-bytes.ts";
 import { paymentLabel, paymentEventLabel, type PaymentState } from "../../../../lib/admin-payment-labels.ts";
 
 const holdReasons = {
@@ -160,6 +161,30 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
     } catch {
       setCheckMessage("結果を確定できません。入稿・発送・再決済を停止し、保留状態とStripeの記録を確認してください。");
     } finally {setBusy(false);}
+  }
+
+  async function downloadVerified(kind:"body_pdf"|"cover_png") {
+    if (busy || !order || holdPending || order.refundHold || order.paymentState!=="paid" || !order.canDownloadAssets) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response=await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/files/${kind}`,{
+        credentials:"same-origin",cache:"no-store",redirect:"error",
+      });
+      if(!response.ok) throw Error("PRINT_UNAVAILABLE");
+      const download=await response.json();
+      const name=kind==="body_pdf"?"body.pdf":"cover.png";
+      if(download.fileName!==name) throw Error("PRINT_KIND");
+      const blob=await verifiedPrintBlob(download);
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;
+      link.download=name;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    } catch {
+      setError("確定した印刷データとの一致を確認できません。入稿・発送を中止してください。");
+    } finally { setBusy(false); }
   }
 
   async function markSubmitted() {
@@ -321,8 +346,8 @@ export function AdminOrderDetailClient({ orderId }: { orderId: string }) {
       <section className="rounded border border-stone-200 bg-white p-5">
         <h2 className="font-semibold">製本ファイル</h2>
         {!holdPending && !order.refundHold && order.paymentState==="paid" && order.canDownloadAssets ? <div className="mt-3 flex flex-wrap gap-4">
-          <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/body_pdf`}>本文PDFをダウンロード</a>
-          <a className="underline" href={`/api/admin/orders/${encodeURIComponent(order.id)}/files/cover_png`}>表紙PNGをダウンロード</a>
+          <button type="button" disabled={busy} className="underline" onClick={()=>void downloadVerified("body_pdf")}>本文PDFをダウンロード</button>
+          <button type="button" disabled={busy} className="underline" onClick={()=>void downloadVerified("cover_png")}>表紙PNGをダウンロード</button>
         </div> : <p className="mt-3 text-sm text-stone-600">決済済みかつファイル検証済みの注文のみダウンロードできます。</p>}
       </section>
       <section className="rounded border border-stone-200 bg-white p-5">

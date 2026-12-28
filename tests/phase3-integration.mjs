@@ -323,6 +323,9 @@ export async function integration(dockerArgs,fixture){
     assert.equal(await query("(select count(*) from amuhon_customer_order_notifications)"),1);
     assert.equal(await query("(select count(*) from amuhon_order_paid_notifications)"),1);
     console.log("PASS signed webhook, replay, receipt, admin and two outboxes");
+    const verified={};
+    const {verifyStoredPrint}=await import("../lib/admin-asset-download.ts");
+    const {verifiedPrintBlob}=await import("../lib/print-asset-bytes.ts");
     for(const [kind,file] of [["body_pdf","body.pdf"],["cover_png","cover.png"]]){
       const download=await createSignedAdminAssetDownload({
         getBucket:async()=>({data:{id:bucket,public:false}}),
@@ -335,9 +338,28 @@ export async function integration(dockerArgs,fixture){
       },db,id,kind);
       const key=new URL(download.signedUrl).pathname.split(bucket+"/")[1];
       assert.equal(key,prefix+file);
+      const mock=globalThis.fetch;
+      globalThis.fetch=async url=>{
+        assert.equal(url,download.signedUrl);
+        return new Response(files[file],{headers:{"Content-Type":download.identity.contentType}});
+      };
+      try {
+        verified[kind]=await verifyStoredPrint(download);
+        const blob=await verifiedPrintBlob(download);
+        assert.deepEqual(Buffer.from(await blob.arrayBuffer()),files[file]);
+      } finally { globalThis.fetch=mock; }
       assert.equal(sha(files[key.split("/").at(-1)]),await query("(select "+(kind==="body_pdf"?"body_pdf_sha256":"cover_png_sha256")+" from amuhon_orders where id="+literal(id)+")"));
     }
-    console.log("PASS mock storage PDF and PNG original keys and bytes");
+    assert.equal(await query("has_function_privilege('service_role','mark_amuhon_order_printer_submitted_v2(uuid,uuid,text,text,boolean)','execute')"),false);
+    assert.equal(await query("has_function_privilege('authenticated','mark_amuhon_order_printer_submitted_v3(uuid,uuid,text,text,boolean,jsonb)','execute')"),false);
+    const stale=structuredClone(verified);
+    stale.body_pdf.size++;
+    child.stdin.write(`do $$ begin
+      perform mark_amuhon_order_printer_submitted_v3('${id}','${adminId}','processing',null,false,${literal(stale)});
+      raise exception 'unsafe';
+      exception when others then assert sqlerrm='PRINT_IDENTITY_MISMATCH'; end $$;\n`);
+    assert.equal(await query("(select printer_submission_status from amuhon_orders)"),"not_submitted");
+    console.log("PASS mock storage PDF and PNG bytes, stale manifest rejection and RPC privileges");
     child.stdin.write("begin; update amuhon_order_paid_notifications set status='needs_review',last_error_code='resend_rejected';"+
       "update amuhon_customer_order_notifications set status='needs_review',last_error_code='resend_rejected';\n");
     const failed=await admin("paid");
@@ -347,7 +369,7 @@ export async function integration(dockerArgs,fixture){
     }
     const actor=randomUUID();
     for(const next of ["processing","submitted","shipped"]){
-      const result=await rpc("mark_amuhon_order_printer_submitted_v2",{p_order_id:id,p_admin_user_id:actor,
+      const result=await rpc("mark_amuhon_order_printer_submitted_v3",{p_verified_assets:verified,p_order_id:id,p_admin_user_id:actor,
         p_next_status:next,p_printer_order_number:next==="processing"?null:"MOCK-ONLY",p_vendor_order_confirmed:true});
       assert.equal(result.fulfillmentStatus,next);
     }
@@ -408,7 +430,7 @@ export async function integration(dockerArgs,fixture){
     console.log("PASS admin, origin, replay, rollback, target, mode, prior holds and protected assets");
 
     // Force a real row lock wait, not a timing-based simultaneous start.
-    const mark=status=>"mark_amuhon_order_printer_submitted_v2("+[id,adminId,status,"MOCK-ONLY",true].map(literal).join(",")+")";
+    const mark=status=>"mark_amuhon_order_printer_submitted_v3("+[id,adminId,status,"MOCK-ONLY",true,verified].map(literal).join(",")+")";
     async function race(first,second,expected){
       child.stdin.write("begin;\n");
       await query(first);
@@ -428,21 +450,21 @@ export async function integration(dockerArgs,fixture){
       const code=await finished;
       if(expected==="blocked"){
         assert.notEqual(code,0);
-        assert.match(err,/PRINT_ASSETS_NOT_READY|PAYMENT_REVIEW_REQUIRED/);
+        assert.match(err,/PRINT_IDENTITY_MISMATCH|PAYMENT_REVIEW_REQUIRED/);
       } else {
         assert.equal(code,0);
         assert.equal(JSON.parse(out).fulfillmentAtStart,expected);
       }
     }
     reject(mark("submitted"),"FULFILLMENT_PROCESSING_REQUIRED");
-    await rpc("mark_amuhon_order_printer_submitted_v2",{p_order_id:id,p_admin_user_id:adminId,
+    await rpc("mark_amuhon_order_printer_submitted_v3",{p_verified_assets:verified,p_order_id:id,p_admin_user_id:adminId,
       p_next_status:"processing",p_printer_order_number:null,p_vendor_order_confirmed:false});
     if(live){
       await query(mark("submitted"));
       await race(holdSql(),mark("shipped"),"blocked");
     }else{
       await race(mark("submitted"),holdSql(),"submitted");
-      reject(mark("shipped"),"PRINT_ASSETS_NOT_READY");
+      reject(mark("shipped"),"PRINT_IDENTITY_MISMATCH");
     }
     const finalOrder=await admin("attention");
     assert.equal(finalOrder.fulfillmentStatus,"submitted");

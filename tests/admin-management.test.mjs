@@ -150,7 +150,7 @@ test("fulfillment migration keeps payment status separate and makes updates atom
   assert.doesNotMatch(sql, /grant\s+select\s+on\s+public\.amuhon_orders/i);
 });
 
-test("asset API issues a short-lived redirect only after finalized asset validation", async () => {
+test("asset API releases short-lived access only after finalized asset validation", async () => {
   const source = await read("lib/admin-data.ts");
   const download = await read("lib/admin-asset-download.ts");
   const route = await read("app/api/admin/orders/[id]/files/[asset]/route.ts");
@@ -165,11 +165,12 @@ test("asset API issues a short-lived redirect only after finalized asset validat
   assert.match(download, /isExpectedOrderAssetPath\(orderId, finalized\.storagePath, fileName\)/);
   assert.match(download, /storageInfo\.bucketId !== ADMIN_ASSET_BUCKET/);
   assert.match(download, /storageInfo\.contentType !== contentType/);
-  assert.match(download, /ADMIN_ASSET_MAX_BYTES = 40_000_000/);
+  assert.match(download, /ADMIN_ASSET_MAX_BYTES = MAX_PRINT_BYTES/);
+  assert.match(await read("lib/print-asset-bytes.ts"),/MAX_PRINT_BYTES = 40_000_000/);
   assert.match(download, /createSignedUrl\([\s\S]*?ADMIN_ASSET_SIGNED_URL_TTL_SECONDS/);
   assert.match(route, /requireAdmin,/);
   assert.match(route, /admin_asset_signed_url_issued/);
-  assert.match(download, /status: 302/);
+  assert.match(download, /await verifyStoredPrint\(download\)/);
   assert.match(download, /"Cache-Control": "private, no-store, max-age=0"/);
   assert.match(download, /"Referrer-Policy": "no-referrer"/);
   assert.doesNotMatch(`${source}\n${download}\n${route}`, /\.download\(|arrayBuffer\(|fetchVerifiedAdminAsset|file\.bytes/);
@@ -191,7 +192,7 @@ test("printer submission requires a vendor confirmation, readiness, rights revie
   assert.match(migration, /amuhon_order_fulfillment_events/);
   assert.match(migration, /get_amuhon_admin_order_fulfillment_audit_v1/);
   assert.match(migration, /LEGACY_SUBMISSION_RPC_DISABLED/);
-  assert.match(submissionRoute, /mark_amuhon_order_printer_submitted_v2/);
+  assert.match(submissionRoute, /verifyStoredPrint\(file\)[\s\S]*mark_amuhon_order_printer_submitted_v3/);
   assert.match(submissionRoute, /await requireAdmin\(\)[\s\S]*?createAdminServiceClient\(\)/);
   assert.match(detailRoute, /get_amuhon_admin_order_production_readiness_v1/);
   assert.match(detailRoute, /get_amuhon_admin_order_fulfillment_audit_v1/);

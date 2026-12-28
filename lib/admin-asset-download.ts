@@ -1,8 +1,17 @@
 import { isUuid } from "./admin-authorization.ts";
+import { createHash } from "node:crypto";
+import { MAX_PRINT_BYTES, readPrintBytes, type PrintDownload } from "./print-asset-bytes.ts";
 
 export const ADMIN_ASSET_BUCKET = "amuhon-order-files";
 export const ADMIN_ASSET_SIGNED_URL_TTL_SECONDS = 60;
-export const ADMIN_ASSET_MAX_BYTES = 40_000_000;
+export const ADMIN_ASSET_MAX_BYTES = MAX_PRINT_BYTES;
+
+export async function verifyStoredPrint(download: PrintDownload) {
+  const hash=createHash("sha256");
+  await readPrintBytes(download,chunk=>hash.update(chunk));
+  if(hash.digest("hex")!==download.identity.sha256) throw Error("PRINT_HASH");
+  return download.identity;
+}
 
 export type AdminAssetKind = "body_pdf" | "cover_png";
 
@@ -70,7 +79,7 @@ export async function createSignedAdminAssetDownload(
   supabaseOrigin: string,
   orderId: string,
   asset: AdminAssetKind,
-): Promise<{ signedUrl: string; fileName: string } | null> {
+): Promise<PrintDownload | null> {
   if (!isUuid(orderId) || (asset !== "body_pdf" && asset !== "cover_png")) return null;
   const origin = configuredOrigin(supabaseOrigin);
   if (!origin) return null;
@@ -89,7 +98,7 @@ export async function createSignedAdminAssetDownload(
   if (!isRecord(storageInfo) || storageInfo.bucketId !== ADMIN_ASSET_BUCKET ||
       storageInfo.name !== finalized.storagePath || storageInfo.contentType !== contentType ||
       typeof storageInfo.size !== "number" || !Number.isSafeInteger(storageInfo.size) ||
-      storageInfo.size < 1 || storageInfo.size > ADMIN_ASSET_MAX_BYTES) return null;
+      storageInfo.size < 1 || storageInfo.size > ADMIN_ASSET_MAX_BYTES || storageInfo.size!==finalized.size) return null;
 
   const signedResponse = await source.createSignedUrl(
     finalized.storagePath,
@@ -97,7 +106,8 @@ export async function createSignedAdminAssetDownload(
     fileName,
   );
   if (isRecord(signedResponse) && signedResponse.error) throw new Error("SIGNED_URL_ISSUE_FAILED");
-  return { signedUrl: validateSignedUrl(signedResponse, origin, finalized.storagePath, fileName), fileName };
+  const identity={storagePath:finalized.storagePath,contentType,size:storageInfo.size,sha256:finalized.sha256};
+  return { signedUrl: validateSignedUrl(signedResponse, origin, finalized.storagePath, fileName), fileName, identity };
 }
 
 export type AdminAssetDownloadAuth =
@@ -108,7 +118,7 @@ export function createAdminAssetDownloadHandler<TClient>(dependencies: {
   requireAdmin: () => Promise<AdminAssetDownloadAuth>;
   authFailureResponse: (auth: Extract<AdminAssetDownloadAuth, { allowed: false }>) => Response;
   createServiceClient: () => TClient | null;
-  createSignedDownload: (client: TClient, orderId: string, asset: AdminAssetKind) => Promise<{ signedUrl: string; fileName: string } | null>;
+  createSignedDownload: (client: TClient, orderId: string, asset: AdminAssetKind) => Promise<PrintDownload | null>;
   recordUrlIssued: (event: { adminUserId: string; orderId: string; asset: AdminAssetKind }) => void;
 }) {
   return async (_request: Request, context: { params: Promise<{ id: string; asset: string }> }): Promise<Response> => {
@@ -138,11 +148,18 @@ export function createAdminAssetDownloadHandler<TClient>(dependencies: {
       if (!download) {
         return Response.json({ error: "確定済みの印刷データを取得できませんでした。" }, { status: 409, headers: { "Cache-Control": "no-store" } });
       }
+      await verifyStoredPrint(download);
+      // A hold or a new finalized revision can arrive during the storage read.
+      // Reauthorize and issue a fresh TTL only for the exact verified manifest.
+      const current=await dependencies.createSignedDownload(client,id,asset);
+      if (!current || current.identity.storagePath!==download.identity.storagePath ||
+          current.identity.contentType!==download.identity.contentType ||
+          current.identity.size!==download.identity.size || current.identity.sha256!==download.identity.sha256) {
+        return Response.json({error:"印刷データまたは手配状況が変更されました。"},{status:409,headers:{"Cache-Control":"no-store"}});
+      }
       dependencies.recordUrlIssued({ adminUserId: auth.userId, orderId: id, asset });
-      return new Response(null, {
-        status: 302,
+      return Response.json(current, {
         headers: {
-          Location: download.signedUrl,
           "Cache-Control": "private, no-store, max-age=0",
           Pragma: "no-cache",
           "Referrer-Policy": "no-referrer",
