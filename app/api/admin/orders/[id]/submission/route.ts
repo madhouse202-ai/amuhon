@@ -1,3 +1,4 @@
+import { fulfillmentEnvironment } from "../../../../../../lib/stripe-mode.ts";
 import { isUuid } from "../../../../../../lib/admin-authorization.ts";
 import { adminAuthFailureResponse, requireAdmin, validAdminMutationOrigin } from "../../../../../../lib/admin-auth.ts";
 import { createAdminServiceClient, createSignedAdminAssetDownload } from "../../../../../../lib/admin-data.ts";
@@ -33,7 +34,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ error: "入稿内容を確認できませんでした。" }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
   const supabase = createAdminServiceClient();
-  if (!supabase) return Response.json({ error: "注文管理サービスを利用できません。" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  const binding = fulfillmentEnvironment();
+  if (!supabase || !binding) return Response.json({ error: "注文管理サービスを利用できません。" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   try {
     const verify = async (kind:"body_pdf"|"cover_png") => {
       const file=await createSignedAdminAssetDownload(supabase,id,kind);
@@ -44,7 +46,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       await Promise.all([verify("body_pdf"),verify("cover_png")]).catch(()=>null);
     if(input.nextStatus!=="on_hold" && !files)
       return Response.json({error:"印刷データの実体を確認できません。入稿・発送を中止してください。"},{status:409});
-    const { data, error } = await supabase.rpc("mark_amuhon_order_printer_submitted_v3", {
+    const { data, error } = await supabase.rpc("mark_amuhon_order_printer_submitted_v3", { ...binding,
       p_verified_assets:files ? {body_pdf:files[0],cover_png:files[1]} : null,
       p_order_id: id,
       p_admin_user_id: auth.userId,

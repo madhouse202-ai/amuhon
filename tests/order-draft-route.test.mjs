@@ -8,11 +8,15 @@ import { hashOrderUploadToken } from "../lib/order-upload-token.ts";
 import { AOZORA_ATTRIBUTION_NOTICE } from "../lib/aozora-commercial-rights.ts";
 
 const originalEnv = {
+  STRIPE_MODE: process.env.STRIPE_MODE,
+  STRIPE_CHECKOUT_ACCOUNT_ID: process.env.STRIPE_CHECKOUT_ACCOUNT_ID,
   SUPABASE_URL: process.env.SUPABASE_URL,
   SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY,
   ORDER_RATE_LIMIT_SECRET: process.env.ORDER_RATE_LIMIT_SECRET,
   ORDER_APP_ORIGIN: process.env.ORDER_APP_ORIGIN,
 };
+process.env.STRIPE_MODE = "test";
+process.env.STRIPE_CHECKOUT_ACCOUNT_ID = "acct_fixture";
 process.env.SUPABASE_URL = "https://staging-project-ref.supabase.co";
 process.env.SUPABASE_SECRET_KEY = "sb_secret_test-only-server-key";
 process.env.ORDER_RATE_LIMIT_SECRET = "test-only-rate-limit-secret-with-32-characters";
@@ -95,6 +99,7 @@ async function invoke(mockDraftRpc, {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const target = String(url);
+    if(target.endsWith("/rpc/amuhon_check_payment_environment")) return Response.json({matched:true});
     calls.push({ url: target, init });
     if (target === "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip") {
       return new Response(catalogZip, { status: 200, headers: { "content-type": "application/zip" } });

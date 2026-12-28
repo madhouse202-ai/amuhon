@@ -44,7 +44,7 @@ function paymentFixture() {
     sql("20261226000300"),sql("20261226000400"),
     link ? (phase3?"":helpers.slice(helpers.indexOf("create function dispatch"),helpers.indexOf("create table claims")))+
       (admin ? [sql("20261216000100","create or replace function public.get_amuhon_admin_order_detail","commit;"),
-        sql("20261226000500"),sql("20261226000600"),phase3?[sql("20261226000700"),sql("20261226000800"),sql("20261226000900"),sql("20261226001000"),sql("20261227000200"),sql("20261227000300"),sql("20261227000400")].join("\n"):readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
+        sql("20261226000500"),sql("20261226000600"),phase3?[sql("20261226000700"),sql("20261226000800"),sql("20261226000900"),sql("20261226001000"),sql("20261227000200"),sql("20261227000300"),sql("20261227000400"),sql("20261227000500")].join("\n"):readFileSync("tests/admin-payments.sql","utf8")].join("\n") :
        resume ? sql("20261226000500")+"\n"+readFileSync("tests/checkout-resume.sql","utf8") :
         readFileSync("tests/payment-link.sql","utf8")) : retentionFixture(),
   ].join("\n");

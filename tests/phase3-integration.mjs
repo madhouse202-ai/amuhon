@@ -19,6 +19,8 @@ const live=process.argv[2].endsWith("-live"), mode=live?"live":"test";
 const ref="abcdefghijklmnopqrst";
 const origin=live?"https://amuhon.jp":"https://example.test",db=live?"https://"+ref+".supabase.co":"https://local.invalid";
 const account="acct_fixture"+mode;
+const binding={p_account_id:account,p_live:live};
+const suffix=","+literal(account)+","+literal(live);
 async function assets(){
   const root="tmp/private-synthetic-order-flow";
   for(const file of readdirSync(root,{recursive:true})){
@@ -159,7 +161,10 @@ export async function integration(dockerArgs,fixture){
     const prefix=id+"/"+leaseId+"/";
     await query("complete_amuhon_preprint("+[id,leaseId,prefix+"body.pdf",prefix+"cover.png",24,
       sha(files["body.pdf"]),sha(files["cover.png"]),files["body.pdf"].length,files["cover.png"].length].map(literal).join(",")+")");
-    assert.equal(await query("confirm_amuhon_preprint_delivery("+[id,sha(token),{test:1},digest].map(literal).join(",")+")"),true);
+    child.stdin.write("begin; update amuhon_payment_environment set livemode=not livemode;\n");
+    assert.equal(await query("confirm_amuhon_preprint_delivery("+[id,sha(token),{test:1},digest,account,live].map(literal).join(",")+")"),false);
+    child.stdin.write("rollback;\n");
+    assert.equal(await query("confirm_amuhon_preprint_delivery("+[id,sha(token),{test:1},digest,account,live].map(literal).join(",")+")"),true);
     assert.equal((await startOrResume(book)).id,id);
     const state=await read();
     assert.equal(state.quotedAmountYen,1480);
@@ -316,6 +321,9 @@ export async function integration(dockerArgs,fixture){
     child.stdin.write("rollback;\n");
     console.log("PASS "+mode+" mock environment, signature, account, dispute hold and duplicate");
     const paid=await admin("paid");
+    child.stdin.write("begin; update amuhon_payment_environment set livemode=not livemode;\n");
+    assert.deepEqual(await query("jsonb_build_array(get_amuhon_admin_order_detail("+literal(id)+suffix+")->'customer' is not null,get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+") is not null)"),[false,false]);
+    child.stdin.write("rollback;\n");
     assert.equal(paid.canDownloadAssets,true);
     assert.equal(paid.paidNotification.state,"queued");
     assert.equal(paid.customerNotifications.orderConfirmed.state,"queued");
@@ -329,7 +337,7 @@ export async function integration(dockerArgs,fixture){
     for(const [kind,file] of [["body_pdf","body.pdf"],["cover_png","cover.png"]]){
       const download=await createSignedAdminAssetDownload({
         getBucket:async()=>({data:{id:bucket,public:false}}),
-        getFinalizedAsset:async()=>({data:await query("get_amuhon_admin_order_asset("+literal(id)+","+literal(kind)+")")}),
+        getFinalizedAsset:async()=>({data:await query("get_amuhon_admin_order_asset("+literal(id)+","+literal(kind)+suffix+")")}),
         getObjectInfo:async path=>({data:{bucketId:bucket,name:path,contentType:kind==="body_pdf"?"application/pdf":"image/png",size:files[file].length}}),
         createSignedUrl:async(path,ttl,name)=>{
           assert.equal(ttl,60);
@@ -355,7 +363,7 @@ export async function integration(dockerArgs,fixture){
     const stale=structuredClone(verified);
     stale.body_pdf.size++;
     child.stdin.write(`do $$ begin
-      perform mark_amuhon_order_printer_submitted_v3('${id}','${adminId}','processing',null,false,${literal(stale)});
+      perform mark_amuhon_order_printer_submitted_v3('${id}','${adminId}','processing',null,false,${literal(stale)}${suffix});
       raise exception 'unsafe';
       exception when others then assert sqlerrm='PRINT_IDENTITY_MISMATCH'; end $$;\n`);
     assert.equal(await query("(select printer_submission_status from amuhon_orders)"),"not_submitted");
@@ -369,7 +377,7 @@ export async function integration(dockerArgs,fixture){
     }
     const actor=randomUUID();
     for(const next of ["processing","submitted","shipped"]){
-      const result=await rpc("mark_amuhon_order_printer_submitted_v3",{p_verified_assets:verified,p_order_id:id,p_admin_user_id:actor,
+      const result=await rpc("mark_amuhon_order_printer_submitted_v3",{...binding,p_verified_assets:verified,p_order_id:id,p_admin_user_id:actor,
         p_next_status:next,p_printer_order_number:next==="processing"?null:"MOCK-ONLY",p_vendor_order_confirmed:true});
       assert.equal(result.fulfillmentStatus,next);
     }
@@ -389,7 +397,7 @@ export async function integration(dockerArgs,fixture){
     assert.equal((await start()).alreadyPaid,true);
     assert.equal(posts,1);
     assert.equal(await query("(select bool_and(deletion_hold) from amuhon_checkout_attempts)"),true);
-    assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf')"),null);
+    assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+")"),null);
     child.stdin.write(`do $$ declare dummy text; begin
       foreach dummy in array array['submitted','shipped'] loop
         begin
@@ -409,7 +417,7 @@ export async function integration(dockerArgs,fixture){
     assert.equal(initial.status,200);
     assert.deepEqual(await initial.json(),await (await invokeHold(target)).json());
     assert.equal(await query("(select count(*) from amuhon_refund_cases where admin_user_id="+literal(adminId)+")"),1);
-    assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf')"),null);
+    assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+")"),null);
     assert.equal((await admin("attention")).refundHold.plannedYen,1480);
     assert.equal((await read()).review,true);
     assert.equal((await start()).alreadyPaid,true);
@@ -430,7 +438,7 @@ export async function integration(dockerArgs,fixture){
     console.log("PASS admin, origin, replay, rollback, target, mode, prior holds and protected assets");
 
     // Force a real row lock wait, not a timing-based simultaneous start.
-    const mark=status=>"mark_amuhon_order_printer_submitted_v3("+[id,adminId,status,"MOCK-ONLY",true,verified].map(literal).join(",")+")";
+    const mark=status=>"mark_amuhon_order_printer_submitted_v3("+[id,adminId,status,"MOCK-ONLY",true,verified,account,live].map(literal).join(",")+")";
     async function race(first,second,expected){
       child.stdin.write("begin;\n");
       await query(first);
@@ -456,8 +464,12 @@ export async function integration(dockerArgs,fixture){
         assert.equal(JSON.parse(out).fulfillmentAtStart,expected);
       }
     }
+    reject(mark("shipped").replace(literal(account),"'acct_wrong'"),"FULFILLMENT_ENVIRONMENT_MISMATCH");
+    assert.equal(await rpc("get_amuhon_admin_order_detail",{...binding,p_order_id:id,p_live:!live}),null);
+    assert.equal(await query("has_function_privilege('service_role','get_amuhon_admin_order_detail(uuid)','execute')"),false);
+    assert.equal(await query("has_function_privilege('authenticated','confirm_amuhon_preprint_delivery(uuid,text,jsonb,text,text,boolean)','execute')"),false);
     reject(mark("submitted"),"FULFILLMENT_PROCESSING_REQUIRED");
-    await rpc("mark_amuhon_order_printer_submitted_v3",{p_verified_assets:verified,p_order_id:id,p_admin_user_id:adminId,
+    await rpc("mark_amuhon_order_printer_submitted_v3",{...binding,p_verified_assets:verified,p_order_id:id,p_admin_user_id:adminId,
       p_next_status:"processing",p_printer_order_number:null,p_vendor_order_confirmed:false});
     if(live){
       await query(mark("submitted"));

@@ -1,3 +1,4 @@
+import { fulfillmentEnvironment } from "../../../lib/stripe-mode.ts";
 import { freezeEdition, measureEditionText } from "../../../lib/preprint-source.ts";
 import { MAX_SOURCE_JSON_BYTES } from "../../../lib/print-limits.ts";
 import { after } from "next/server.js";
@@ -8,7 +9,7 @@ import { validateOrderCustomer, type OrderBookSnapshot, type OrderDraftRequest }
 import { hashOrderUploadToken } from "../../../lib/order-upload-token.ts";
 import { readOrderUploadCookie, serializeOrderUploadCookie } from "../../../lib/order-upload-cookie.ts";
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
-import { callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
+import { paymentEnvironmentMatches, callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
 import { editionBibliography, MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
@@ -288,6 +289,12 @@ export async function POST(request: Request) {
   const uploadToken = preprint ? createHmac("sha256", rateLimitSecret)
     .update(previousToken ? "replacement-v1:"+previous+":"+idempotencyKey+":"+previousToken :
       "preprint-v1:" + idempotencyKey + ":" + raw.resumeSecret).digest("base64url") : randomBytes(32).toString("base64url");
+  if (!preprint) {
+    const binding = fulfillmentEnvironment();
+    if (!binding || !await paymentEnvironmentMatches(rightsConfig,binding.p_account_id,binding.p_live)) {
+      return errorResponse("配送先の登録環境を確認できません。", 503);
+    }
+  }
   const args = {
     ...(previousToken ? {p_previous_id:previous,p_previous_token:hashOrderUploadToken(previousToken)} : {}),
     p_order_id: randomUUID(),

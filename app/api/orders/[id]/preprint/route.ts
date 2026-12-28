@@ -1,3 +1,4 @@
+import { fulfillmentEnvironment } from "../../../../../lib/stripe-mode.ts";
 import { validateOrderCustomer } from "../../../../../lib/order.ts";
 import { paymentEnvironmentMatches } from "../../../../../lib/order-checkout-server.ts";
 import { inspectResume } from "../../../../../lib/order-resume-server.ts";
@@ -49,7 +50,10 @@ export async function POST(request: Request, context: {params:Promise<{id:string
     if (body?.action !== "confirm" || typeof body.digest !== "string" || !/^[a-f0-9]{64}$/.test(body.digest)) return reply(400);
     const {customer} = validateOrderCustomer(body.customer);
     if (!customer) return reply(400);
+    const binding = fulfillmentEnvironment();
+    if (!binding || !await paymentEnvironmentMatches(config,binding.p_account_id,binding.p_live)) return reply(503);
     const saved = await callOrderRpc(config,"confirm_amuhon_preprint_delivery",{
+      ...binding,
       ...args,p_customer:customer,p_digest:body.digest,
     });
     return saved.ok && Object.is(saved.data,true) ? reply(200,{confirmed:true}) : reply(409);

@@ -4,6 +4,12 @@ export function paymentAccount() {
   return process.env.STRIPE_MODE === "live" ? process.env.STRIPE_LIVE_ACCOUNT_ID : process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
 }
 
+export function fulfillmentEnvironment() {
+  const account = paymentAccount();
+  if (!paymentDeploymentMatches(process.env, true) || !account || !/^acct_[A-Za-z0-9]+$/.test(account)) return null;
+  return { p_account_id: account, p_live: process.env.STRIPE_MODE === "live" };
+}
+
 export function paymentSigningSecret() {
   return process.env.STRIPE_MODE === "live" ? process.env.STRIPE_LIVE_WEBHOOK_SECRET : process.env.STRIPE_WEBHOOK_SECRET;
 }

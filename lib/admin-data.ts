@@ -1,3 +1,4 @@
+import { fulfillmentEnvironment } from "./stripe-mode.ts";
 import "server-only";
 
 import { createClient } from "@supabase/supabase-js";
@@ -43,7 +44,8 @@ export async function createSignedAdminAssetDownload(
   asset: AdminAssetKind,
 ) {
   const origin = getSupabaseOrigin();
-  if (!origin) return null;
+  const binding = fulfillmentEnvironment();
+  if (!origin || !binding) return null;
   const bucket = supabase.storage.from(ORDER_FILES_BUCKET);
   return createSignedAdminAssetDownloadWithSource({
     getBucket: async () => {
@@ -53,7 +55,7 @@ export async function createSignedAdminAssetDownload(
     getFinalizedAsset: async (id, kind) => {
       const { data, error } = await supabase.rpc("get_amuhon_admin_order_asset", {
         p_order_id: id,
-        p_asset_kind: kind,
+        p_asset_kind: kind, ...binding,
       });
       return { data, error };
     },
