@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {makeSnapshot} from "./refund-check.mjs";
 
 export async function refundEvents(fixture) {
-  const {id,live,excess,query,child,admin,pay,ctx,origin,adminId,start}=fixture;
+  const {id,live,excess,query,child,admin,pay,ctx,origin,adminId,checkPaidRetry}=fixture;
   const {POST}=await import("../app/api/admin/orders/[id]/refund-check/route.ts");
   const recover=(source=origin)=>POST(new Request(origin+"/api/admin/orders/"+id+"/refund-check",{
     method:"POST",headers:{origin:source},
@@ -38,7 +38,7 @@ export async function refundEvents(fixture) {
     assert.equal(row.result,result);
     assert.equal(row.total,total);
     assert.equal(row.role,role);
-    assert.equal((await start()).alreadyPaid,true);
+    await checkPaidRetry();
     assert.equal(await query("(select checkout_review_hold and stripe_payment_id='pi_first' from amuhon_orders)"),true);
     assert.equal(await query("(select bool_and(deletion_hold) from amuhon_checkout_attempts)"),true);
   };

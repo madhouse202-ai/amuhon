@@ -34,17 +34,19 @@ async function assets(){
   throw Error("24-page synthetic fixture missing");
 }
 
-export async function integration(dockerArgs,fixture){
-  const files=await assets();
+export async function integration(dockerArgs,fixture,full){
+  let files=full?null:await assets();
   const container="amuhon-hold-"+randomUUID();
   dockerArgs.splice(1,0,"--name",container);
   const child=spawn("docker",dockerArgs,{stdio:["pipe","pipe","inherit"]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const done=new Promise(resolve=>child.once("close",resolve));
   let chain=Promise.resolve();
-  function query(expr){
+  function query(expr,service=false){
     const task=chain.then(async()=>{
+      if(service)child.stdin.write("set role service_role;\n");
       child.stdin.write("select coalesce(to_jsonb(("+expr+"))::text,'null');\n");
+      if(service)child.stdin.write("reset role;\n");
       const line=await lines.next();
       if(line.done)throw Error("isolated SQL stopped");
       return JSON.parse(line.value);
@@ -55,10 +57,10 @@ export async function integration(dockerArgs,fixture){
   async function rpc(name,args){
     assert.match(name,/^[a-z0-9_]+$/);
     const params=Object.entries(args).map(([k,v])=>{
-      assert.match(k,/^p_[a-z_]+$/);
+      assert.match(k,/^p_[a-z0-9_]+$/);
       return k+"=>"+literal(v);
     });
-    return query("public."+name+"("+params.join(",")+")");
+    return query("public."+name+"("+params.join(",")+")",!!full);
   }
   const originalFetch=globalThis.fetch;
   const token="a".repeat(43),secret="whsec_"+randomUUID();
@@ -76,12 +78,13 @@ export async function integration(dockerArgs,fixture){
   const read=async()=> (await status(request(),ctx)).json();
   let session,posts=0,identity=account;
   globalThis.fetch=async(url,init)=>{
+    if(full && String(url).startsWith("https://www.aozora.gr.jp/"))return full.fetchCatalog(url);
     if(url==="/api/orders/"+id+"/status")return status(request(),ctx);
     if(url.startsWith(db+"/rest/v1/rpc/")){
       const name=url.split("/").at(-1);
-      if(name==="check_amuhon_order_commercial_rights_v1")return Response.json({approved:true});
-      if(name==="get_amuhon_order_rights_snapshot_v1")return Response.json({works:[{id:"1"}]});
-      if(name==="get_amuhon_stripe_checkout_allowed_hosts_v1")return Response.json({hosts:["checkout.stripe.com"]});
+      if(!full && name==="check_amuhon_order_commercial_rights_v1")return Response.json({approved:true});
+      if(!full && name==="get_amuhon_order_rights_snapshot_v1")return Response.json({works:[{id:"1"}]});
+      if(!full && name==="get_amuhon_stripe_checkout_allowed_hosts_v1")return Response.json({hosts:["checkout.stripe.com"]});
       return Response.json(await rpc(name,JSON.parse(init.body)));
     }
     if(url==="https://api.stripe.com/v1/account")return Response.json({id:identity,object:"account"});
@@ -103,7 +106,7 @@ export async function integration(dockerArgs,fixture){
     throw Error("unexpected transport");
   };
   globalThis.phase3Client={rpc:async(name,args)=>{
-    if(name.endsWith("_pdf_render_status"))return {error:true};
+    if(!full && name.endsWith("_pdf_render_status"))return {error:true};
     return {data:await rpc(name,args)};
   }};
   const hooks=registerHooks({load(url,context,next){
@@ -134,20 +137,28 @@ export async function integration(dockerArgs,fixture){
       return order;
     };
     const book={...defaultBookData,title:"合成注文",works:[{id:"1",author:"試験",title:"合成",cardUrl:"a",textUrl:"b",xhtmlUrl:"fixture"}]};
+    if(full)Object.assign(book,{title:"Test Book",editor:"Editor",coverColor:"red",coverStyle:"classic",works:[full.work]});
     for(const k of ["localStorage","sessionStorage"]){
       const m=new Map();
       Object.defineProperty(globalThis,k,{configurable:true,value:{getItem:key=>m.get(key)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)}});
     }
     localStorage.setItem("amuhon-book",JSON.stringify(book));
     localStorage.setItem("amuhon-preprint-id",id);
-    const hash=sha("synthetic");
+    const hash=full?.source.sha256??sha("synthetic");
     sessionStorage.setItem("amuhon-cover-page-count",JSON.stringify({worksKey:bookLayoutKey(book),
       coverKey:JSON.stringify([book.coverStyle,book.coverColor]),sourceHashes:[hash],bodyPdfPageCount:24}));
     const {digest}=await currentEdition();
     const snapshot={...book,productionLayoutVersion:"a6-perfect-binding-2-v2",works:[{...book.works[0],sourceSha256:hash}]};
+    if(full){
+      const {parseCommercialRightsApproval}=await import("../lib/commercial-rights.ts");
+      const approval=parseCommercialRightsApproval(await rpc("check_amuhon_works_commercial_rights_v1",{p_works:snapshot.works}));
+      assert.equal(approval?.approved,true);
+      assert.equal(approval.notices[0].sourceSha256,hash);
+      snapshot.works[0].rightsNotice=approval.notices[0].conditions;
+    }
     const draftArgs={...owner,p_idempotency_key:randomUUID(),p_customer:{},
       p_book_snapshot:snapshot,p_declared_body_pdf_page_count:24,p_rate_limit_key_hash:sha(id),p_draft_retention_days:2,
-      p_sources:[{sha256:hash,gzip:"fixture",encoding:"utf-8"}],p_request_digest:digest};
+      p_sources:[full?.source??{sha256:hash,gzip:"fixture",encoding:"utf-8"}],p_request_digest:digest};
     await rpc("prepare_amuhon_preprint",draftArgs);
     if(process.argv[2].startsWith("--replace")){
       child.stdin.write("begin;\n");
@@ -157,10 +168,50 @@ export async function integration(dockerArgs,fixture){
       assert.equal((await read()).replacementKey,retired.replacementKey);
       child.stdin.write("rollback;\n");
     }
-    const {leaseId}=await query("claim_amuhon_preprint(600,1)");
-    const prefix=id+"/"+leaseId+"/";
-    await query("complete_amuhon_preprint("+[id,leaseId,prefix+"body.pdf",prefix+"cover.png",24,
-      sha(files["body.pdf"]),sha(files["cover.png"]),files["body.pdf"].length,files["cover.png"].length].map(literal).join(",")+")");
+    let prefix;
+    if(full){
+      const frozen=await query("(select jsonb_build_array(edition,sources) from amuhon_preprint_jobs where order_id="+literal(id)+")");
+      assert.deepEqual(frozen,JSON.parse(JSON.stringify([snapshot,draftArgs.p_sources])));
+      const {createSupabasePdfRenderQueueAdapter}=await import("../lib/pdf-render-queue-supabase.ts");
+      const {createPdfRenderQueueWorker}=await import("../lib/pdf-render-queue-worker.ts");
+      const {frozenWorkTexts}=await import("../lib/preprint-source.ts");
+      files={};
+      const adapter=createSupabasePdfRenderQueueAdapter({SUPABASE_URL:"https://"+ref+".supabase.co",
+        SUPABASE_SECRET_KEY:process.env.SUPABASE_SECRET_KEY,AMUHON_PDF_QUEUE_PROJECT_REF:ref,
+        AMUHON_PDF_QUEUE:"preprint-v1"},async(url,init)=>{
+        const path=new URL(url).pathname;
+        if(path.startsWith("/rest/v1/rpc/"))return Response.json(await rpc(path.split("/").at(-1),JSON.parse(init.body)));
+        const file=path.split("/").at(-1);
+        assert.equal(path,"/storage/v1/object/"+bucket+"/"+prefix+file);
+        if(init.method==="POST"){
+          assert.equal(files[file],undefined);
+          files[file]=Buffer.from(init.body);
+          return new Response(null);
+        }
+        return new Response(files[file],{headers:{"Content-Type":file==="body.pdf"?"application/pdf":"image/png"}});
+      });
+      let job;
+      const worker=createPdfRenderQueueWorker({preprint:true,
+        rpc:{...adapter,claim:async seconds=>{
+          job=await adapter.claim(seconds);
+          assert.equal(job.orderId,id);
+          prefix=id+"/"+job.leaseId+"/";
+          return job;
+        }},storage:adapter,
+        loadWorkTexts:async book=>frozenWorkTexts(book,await adapter.readSources(id,job.leaseId)),
+        render:async({book,works,expectedPageCount})=>{
+          const {"body.pdf":pdf,"cover.png":png}=await full.render(book,works,expectedPageCount);
+          return {bodyPdfBytes:pdf,coverPngBytes:png,bodyPdfPageCount:24,bodyPdfSha256:sha(pdf),coverPngSha256:sha(png)};
+        }
+      });
+      assert.deepEqual(await worker.runOnce(),{status:"succeeded"});
+      console.log("PASS real rights SQL, frozen edition, queue, synthetic PDF and PNG validation, storage readback");
+    }else{
+      const {leaseId}=await query("claim_amuhon_preprint(600,1)");
+      prefix=id+"/"+leaseId+"/";
+      await query("complete_amuhon_preprint("+[id,leaseId,prefix+"body.pdf",prefix+"cover.png",24,
+        sha(files["body.pdf"]),sha(files["cover.png"]),files["body.pdf"].length,files["cover.png"].length].map(literal).join(",")+")");
+    }
     child.stdin.write("begin; update amuhon_payment_environment set livemode=not livemode;\n");
     assert.equal(await query("confirm_amuhon_preprint_delivery("+[id,sha(token),{test:1},digest,account,live].map(literal).join(",")+")"),false);
     child.stdin.write("rollback;\n");
@@ -171,6 +222,18 @@ export async function integration(dockerArgs,fixture){
     assert.equal(state.pageCount,24);
     assert.equal(state.canCheckout,true);
     const start=async()=>{const res=await checkout(request(),ctx);assert.equal(res.status,200);return res.json();};
+    const checkPaidRetry=async()=>{
+      if(!full)return assert.equal((await start()).alreadyPaid,true);
+      const before=posts;
+      const res=await checkout(request(),ctx);
+      assert.equal(posts,before);
+      if(res.status===200)return assert.equal((await res.json()).alreadyPaid,true);
+      assert.equal(res.status,503);
+      assert.match(JSON.stringify(await res.json()),/注文の作品情報を確認できません/);
+      assert.equal(await rpc("get_amuhon_order_rights_snapshot_v1",owner),null);
+      console.warn("FINDING paid Checkout retry blocked by rights snapshot (503), no new Stripe POST");
+      process.exitCode=1;
+    };
     for(const [key,value] of [["VERCEL_ENV",live?"preview":"production"],
       [live?"STRIPE_LIVE_WEBHOOK_SECRET":"STRIPE_WEBHOOK_SECRET",""],
       [live?"STRIPE_LIVE_SECRET_KEY":"STRIPE_SECRET_KEY",live?"sk_test_invalidkey":"sk_live_invalidkey"],
@@ -230,7 +293,7 @@ export async function integration(dockerArgs,fixture){
     child.stdin.write("begin;\n");
     session={...originalSession,status:"complete",payment_status:"paid",payment_intent:"pi_reconcile"};
     assert.equal((await read()).status,"paid");
-    assert.equal((await start()).alreadyPaid,true);
+    await checkPaidRetry();
     assert.equal(posts,1);
     child.stdin.write(`rollback; begin;
       update amuhon_checkout_attempts set started_at=started_at-interval '2 hours',expires_epoch=expires_epoch-7200,
@@ -255,7 +318,7 @@ export async function integration(dockerArgs,fixture){
       if (!events) await checkPrimary({id,account,live,primary,query,rpc,child,admin});
       else {
         const {refundEvents}=await import("./refund-events.mjs");
-        await refundEvents({id,account,live,primary,query,child,admin,pay,ctx,origin,adminId,start,rpc});
+        await refundEvents({id,account,live,primary,query,child,admin,pay,ctx,origin,adminId,checkPaidRetry,rpc});
       }
       session={...originalSession,expires_at:originalSession.expires_at-7200};
       await pay("evt_lateextra","pi_second");
@@ -265,7 +328,7 @@ export async function integration(dockerArgs,fixture){
       assert.equal((await invokeHold({reason:"duplicate",intent:"pi_second",yen:1480})).status,200);
       if (events) {
         const {refundEvents}=await import("./refund-events.mjs");
-        await refundEvents({id,account,live,primary,excess,query,child,admin,pay,ctx,origin,adminId,start,rpc});
+        await refundEvents({id,account,live,primary,excess,query,child,admin,pay,ctx,origin,adminId,checkPaidRetry,rpc});
       } else await exerciseRefunds({id,account,live,primary,excess,query,rpc,child,admin});
       return;
     }
@@ -305,7 +368,11 @@ export async function integration(dockerArgs,fixture){
     await pay("evt_first","pi_first");
     await pay("evt_first","pi_first");
     assert.equal((await read()).status,"paid");
-    assert.equal((await start()).alreadyPaid,true);
+    await checkPaidRetry();
+    if(full){
+      const {refundEvents}=await import("./refund-events.mjs");
+      await refundEvents({id,account,live,primary:session,query,child,admin,pay,ctx,origin,adminId,checkPaidRetry,rpc});
+    }
     const reviewEvent={type:"charge.dispute.created",data:{object:{payment_intent:"pi_first",livemode:live,currency:"jpy",amount:1480}}};
     child.stdin.write("begin;\n");
     await pay("evt_refund",null,{...reviewEvent,account:"acct_other"},400);
@@ -394,7 +461,7 @@ export async function integration(dockerArgs,fixture){
     const anomaly=await admin("attention");
     assert.equal(anomaly.paymentState,"multiple");
     assert.equal(anomaly.canDownloadAssets,false);
-    assert.equal((await start()).alreadyPaid,true);
+    await checkPaidRetry();
     assert.equal(posts,1);
     assert.equal(await query("(select bool_and(deletion_hold) from amuhon_checkout_attempts)"),true);
     assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+")"),null);
@@ -420,7 +487,7 @@ export async function integration(dockerArgs,fixture){
     assert.equal(await query("get_amuhon_admin_order_asset("+literal(id)+",'body_pdf'"+suffix+")"),null);
     assert.equal((await admin("attention")).refundHold.plannedYen,1480);
     assert.equal((await read()).review,true);
-    assert.equal((await start()).alreadyPaid,true);
+    await checkPaidRetry();
     const args=[id,adminId,operationId,"cancel","pi_first",1480,account,live];
     const holdSql=(params=args)=>"start_amuhon_refund_hold("+params.map(literal).join(",")+")";
     const reject=(statement,code)=>child.stdin.write(`do $$ begin
