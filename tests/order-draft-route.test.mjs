@@ -91,6 +91,7 @@ const catalogZip = await (async () => {
 })();
 
 async function invoke(mockDraftRpc, {
+  environment = () => Response.json({ matched: true }),
   payload = input,
   path = "/api/orders", cookie = "",
   rightsApproval = { approved: true, notices: [{ workId: "000015", sourceSha256, conditions: AOZORA_ATTRIBUTION_NOTICE }] },
@@ -99,7 +100,7 @@ async function invoke(mockDraftRpc, {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const target = String(url);
-    if(target.endsWith("/rpc/amuhon_check_payment_environment")) return Response.json({matched:true});
+    if(target.endsWith("/rpc/amuhon_check_payment_environment")) return environment();
     calls.push({ url: target, init });
     if (target === "https://www.aozora.gr.jp/index_pages/list_person_all_extended_utf8.zip") {
       return new Response(catalogZip, { status: 200, headers: { "content-type": "application/zip" } });
@@ -127,6 +128,26 @@ async function invoke(mockDraftRpc, {
     globalThis.fetch = originalFetch;
   }
 }
+
+test("delivery is not written when the account or environment RPC is unavailable", async () => {
+  const account = process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+  const noWrite = () => assert.fail("unexpected order or delivery write");
+  try {
+    for (const environment of [
+      () => Response.json({ matched: false }),
+      () => Response.json({ code: "PGRST202" }, { status: 404 }),
+      () => { throw Error("offline"); },
+    ]) {
+      const { response } = await invoke(noWrite, { environment });
+      assert.equal(response.status, 503);
+      assert.match((await response.json()).error, /配送先は保存されていません/);
+    }
+    delete process.env.STRIPE_CHECKOUT_ACCOUNT_ID;
+    assert.equal((await invoke(noWrite, { environment: noWrite })).response.status, 503);
+  } finally {
+    process.env.STRIPE_CHECKOUT_ACCOUNT_ID = account;
+  }
+});
 
 test("protected source is denied before even a permissive ledger can approve it", async () => {
   const payload = structuredClone(input);

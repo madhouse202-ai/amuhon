@@ -290,7 +290,10 @@ export async function POST(request: Request) {
   if (!preprint) {
     const binding = fulfillmentEnvironment();
     if (!binding || !await paymentEnvironmentMatches(rightsConfig,binding.p_account_id,binding.p_live)) {
-      return errorResponse("配送先の登録環境を確認できません。", 503);
+      if (process.env.NODE_ENV === "development") {
+        console.warn(binding ? "ORDER_ENV_RPC_UNVERIFIED" : "ORDER_ENV_CONFIG_INVALID");
+      }
+      return errorResponse("現在、注文を受け付けられません。配送先は保存されていません。時間をおいて再度お試しください。", 503);
     }
   }
   const args = {
