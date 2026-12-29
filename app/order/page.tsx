@@ -105,6 +105,8 @@ function OrderFlowSteps({ currentStep, privateTest = false }: { currentStep: 1 |
 export default function OrderPage() {
   const router = useRouter();
   const [book, setBook] = useState<BookData | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [deliveryEntered, setDeliveryEntered] = useState(false);
   const [draftReadError, setDraftReadError] = useState(false);
   const [privateStagingTestMode, setPrivateStagingTestMode] = useState(false);
   const [customer, setCustomer] = useState<OrderCustomer>(emptyCustomer);
@@ -174,7 +176,7 @@ export default function OrderPage() {
           }
           return;
         }
-        setPreparation("本文と表紙を確認中です。配送先を入力しながらお待ちください。");
+        setPreparation("あなたの本を仕上げています。先に配送先を入力できます。");
         if (Date.now() >= nextWake) {
           nextWake = Date.now()+90000;
           void preprintAction(current.id,"wake").catch(()=>{ /* Stored queue survives wake failure. */ });
@@ -219,6 +221,7 @@ export default function OrderPage() {
       if ((await currentEdition()).digest !== edition.digest) throw Error();
       const result = await preprintAction(edition.id,"confirm",{digest:edition.digest,customer});
       if (!result.confirmed) throw Error();
+      setDeliveryEntered(true);
       setCheckoutSummary(null);
       setFilesSaved(true);
       setDraft({id:edition.id,status:"preparing",createdAt:""});
@@ -247,6 +250,7 @@ export default function OrderPage() {
   }, [draft, filesSaved, privateStagingTestMode, router]);
 
   async function beginStripeCheckout() {
+    if (!privateStagingTestMode && (!accepted || !checkoutSummary?.filesVerified || !Number.isSafeInteger(checkoutSummary.quotedAmountYen))) return;
     if (!draft || !checkoutSummary?.canCheckout || (DIRECT_UPLOAD_EXPERIMENT && !privateStagingTestMode) || actionInProgressRef.current) return;
     actionInProgressRef.current = true;
     setSaving(true);
@@ -834,13 +838,52 @@ export default function OrderPage() {
     ? checkoutSummary?.canCheckout || checkoutSummary?.status === "paid" ? 4 : 3
     : step === "form" ? 2 : 3;
 
+  const bookSummary = (
+      <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5" aria-label="注文する本">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="min-w-0 break-words text-xl font-bold">{book.title}</h2>
+          <span className="rounded-full bg-stone-100 px-3 py-1 text-xs text-stone-600">本の内容</span>
+        </div>
+        <p className="mt-1 break-words">編者：{book.editor}</p>
+        <p>表紙：{{ classic: "基本", free: "自由", botanical: "植物版画" }[book.coverStyle]}（{{ red: "赤", blue: "青", green: "緑" }[book.coverColor]}）</p>
+        <p className="mt-2 font-medium">収録作品：{book.works.length}作品</p>
+        <ol className="mt-2 space-y-1 text-sm text-stone-700">
+          {book.works.map((work, index) => <li className="break-words" key={`${work.id}-${index}`}><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</li>)}
+        </ol>
+        {book.editorNotes ? (
+          <section className="mt-4 rounded-lg border border-stone-200 bg-white p-4" aria-labelledby="order-editor-notes-heading">
+            <h3 id="order-editor-notes-heading" className="font-semibold">編者のことば（印刷内容を確認）</h3>
+            {book.editorNotes.introduction ? <div className="mt-3"><p className="text-sm font-medium">はじめに</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.introduction}</p></div> : null}
+            {book.editorNotes.closing ? <div className="mt-3"><p className="text-sm font-medium">{book.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"}</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.closing.text}</p></div> : null}
+          </section>
+        ) : null}
+        <p className="mt-4 font-semibold" aria-live="polite">価格：{priceLabel}</p>
+        <p className="mt-2 break-words text-sm text-stone-600">
+          {declaredPageCount || checkoutSummary?.pageCount
+            ? confirmedPrice ? `仕上がり：${checkoutSummary?.pageCount ?? declaredPageCount}ページ` : `仕上がりページ数（目安）：${declaredPageCount}ページ。内容確認後に確定します。`
+            : "仕上がりページ数を確認しています。"}
+        </p>
+      </section>
+  );
+  const deliverySummary = (
+          <dl className="mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-xl bg-stone-50 p-4 text-sm sm:text-base">
+            <dt>氏名</dt><dd className="break-words">{customer.name}</dd>
+            <dt>郵便番号</dt><dd className="break-words">{customer.postalCode}</dd>
+            <dt>都道府県</dt><dd className="break-words">{customer.prefecture}</dd>
+            <dt>市区町村</dt><dd className="break-words">{customer.city}</dd>
+            <dt>番地・建物名</dt><dd className="break-words">{customer.address}</dd>
+            <dt>電話番号</dt><dd className="break-words">{customer.phone}</dd>
+            <dt>メールアドレス</dt><dd className="break-words">{customer.email}</dd>
+          </dl>
+  );
+
   if (draft) {
     return (
       <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         {privateStagingTestMode && <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定テスト・staging／Stripe test modeです。正式な法務承認は記録せず、住所・連絡先・通知・発送・一般注文には接続しません。</p>}
         {checkoutSummary?.orderNumber && <p>{checkoutSummary.orderNumber} 『{checkoutSummary.title}』</p>}
-        <h1 className="text-3xl font-bold">{filesSaved ? "本のデータを受け取りました" : "本のデータを準備します"}</h1>
+        <h1 className="text-3xl font-bold">{filesSaved ? "ご注文内容の確認" : "仕上がりを確認する"}</h1>
         <p className="mt-3 rounded-lg bg-amber-50 p-4" aria-live="polite">
           本の内容：{!filesSaved ? "未確認" : usesDirectUpload
             ? validationJobState === "succeeded" ? "確認済み" : "確認しています"
@@ -848,8 +891,17 @@ export default function OrderPage() {
           <span className="mx-2" aria-hidden="true">·</span>
           お支払い：{checkoutSummary?.status === "paid" ? "確認済み" : "未完了"}
         </p>
-        <p className="mt-3 font-semibold" aria-live="polite">価格：{priceLabel}</p>
-        {SERVER_PREPRINT && !filesSaved && <p role="status">{error || "印刷データを準備中です。検査終了まで課金されません。"}</p>}
+        {bookSummary}
+        {filesSaved && !privateStagingTestMode && (
+          <section className="mt-6 space-y-3">
+            <h2 className="text-xl font-bold">配送先</h2>
+            {(SERVER_PREPRINT ? deliveryEntered : customer.name) ? deliverySummary : <p>確定済みの配送先へお届けします。</p>}
+            <h2 className="pt-2 text-lg font-bold">発送とキャンセル・返品について</h2>
+            <p>発送目安：{process.env.NEXT_PUBLIC_ORDER_LEAD_TIME || "未設定"}</p>
+            <p className="text-sm leading-6">入稿後のお客様都合のキャンセルは原則お受けできません。不良品・誤配送の場合は無償での再製本・再配送を基本とし、状況に応じて返金します。法令と利用規約を優先します。</p>
+          </section>
+        )}
+        {SERVER_PREPRINT && !filesSaved && <p role="status">{error || "あなたの本を仕上げています。この段階ではお支払いは発生しません。"}</p>}
         {!SERVER_PREPRINT && !filesSaved && (
           <section className="mt-6 rounded-xl border border-stone-200 p-5">
             <h2 className="text-lg font-bold">本のデータを準備する</h2>
@@ -899,20 +951,23 @@ export default function OrderPage() {
               </details>
             )}
             {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
-            <button className="mt-5 rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void submitDraft()} disabled={saving || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile))}>
+            <button className="mt-4 rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void submitDraft()} disabled={saving || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile))}>
               {saving ? usesDirectUpload ? "本のデータを送信中……" : "本の内容を確認・保存中……"
-                : usesDirectUpload ? "本のデータを送信して確認" : uploadMode === "automatic" ? "本を生成して確認" : "2つのファイルを確認して保存"}
+                : usesDirectUpload ? "本のデータを送信して確認" : uploadMode === "automatic" ? "仕上がりと価格を確認する" : "2つのファイルを確認して保存"}
             </button>
           </section>
         )}
         {filesSaved && SERVER_PREPRINT && <p role="status">{resumeMessage(checkoutSummary?.resumeState)}</p>}
-        {filesSaved && !SERVER_PREPRINT && <p className="mt-3 text-sm text-stone-600" role="status">{usesDirectUpload
-          ? "本のデータを受け取りました。内容確認が完了するまで、そのままお待ちください。"
-          : "本のデータを受け取りました。価格が表示されたら、お支払いに進めます。"}</p>}
-        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary?.canCheckout && (
-          <button className="mt-5 min-h-12 w-full break-words rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50 sm:w-auto" type="button" onClick={() => void beginStripeCheckout()} disabled={saving}>
-            {saving ? "お支払い画面を準備中……" : privateStagingTestMode ? "Stripeテスト決済へ進む" : checkoutSummary.resumeState==="open" ? "同じお支払い画面に戻る" : "税込・送料込み価格を確認して決済へ進む"}
+        {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary?.canCheckout && confirmedPrice && (
+          <>
+          {!privateStagingTestMode && <label className="mt-4 flex min-h-12 items-center gap-3 rounded-lg bg-stone-100 p-4">
+            <input type="checkbox" className="size-5 shrink-0" required checked={accepted} onChange={event => setAccepted(event.target.checked)} />
+            注文内容を確認し、発送・キャンセル・返品の条件に同意します
+          </label>}
+          <button className="mt-4 min-h-12 w-full break-words rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50 sm:w-auto" type="button" onClick={() => void beginStripeCheckout()} disabled={saving || (!privateStagingTestMode && !accepted)}>
+            {saving ? "お支払い画面を準備中……" : privateStagingTestMode ? "Stripeテスト決済へ進む" : checkoutSummary.resumeState==="open" ? "同じお支払い画面に戻る" : "お支払いへ進む"}
           </button>
+          </>
         )}
         {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && (!checkoutSummary || (SERVER_PREPRINT && !checkoutSummary.canCheckout)) && (
           <button className="mt-4 rounded-lg border border-stone-400 px-5 py-3 disabled:opacity-50" type="button" onClick={() => void retryCheckoutStatus()} disabled={checkingCheckoutStatus}>
@@ -951,7 +1006,7 @@ export default function OrderPage() {
     <label className="block">
       <span className="mb-1 block font-medium">{label}<span className="ml-1 text-red-700">*</span></span>
       <input
-        className="w-full rounded-md border border-stone-300 bg-white px-3 py-2"
+        className="min-h-11 w-full rounded-md border border-stone-300 bg-white px-3 py-2"
         type={type}
         required
         maxLength={key === "address" ? 200 : key === "email" ? 254 : 100}
@@ -969,46 +1024,23 @@ export default function OrderPage() {
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-8 text-stone-800 sm:px-6 sm:py-12">
       <Link href="/final" className="inline-flex min-h-11 items-center py-2 text-sm font-medium underline underline-offset-4">完成した本の確認に戻る</Link>
-      <div className="mt-5">
+      <div className="mt-4">
         <OrderFlowSteps currentStep={activeOrderStep} privateTest={privateStagingTestMode} />
         <h1 className="text-3xl font-bold">{privateStagingTestMode ? "本人限定テスト注文" : "注文内容と配送先"}</h1>
         <p className="mt-2 text-sm text-stone-600">{privateStagingTestMode
           ? "選書・本文・表紙・価格を確認するstaging専用テストです。住所・連絡先を保存せず、Stripe test modeで決済状態を確認します。"
-          : "会員登録は不要です。価格はファイル検証後にサーバーで確定します。"}</p>
+          : "会員登録は不要です。仕上がりと価格を確認してから、お支払いに進めます。"}</p>
       </div>
       {privateStagingTestMode && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">共通の作品利用方針はdraft / unconfirmedのままです。前回の弁護士相談は本人申告としてのみ記録し、法務承認・一般公開・本番決済は行いません。</p>}
 
-      <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5" aria-label="注文する本">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <h2 className="min-w-0 break-words text-xl font-bold">{book.title}</h2>
-          <span className="rounded-full bg-stone-100 px-3 py-1 text-xs text-stone-600">本の内容</span>
-        </div>
-        <p className="mt-1">編者：{book.editor}</p>
-        <p className="mt-2 font-medium">収録作品：{book.works.length}作品</p>
-        <ol className="mt-2 space-y-1 text-sm text-stone-700">
-          {book.works.map((work, index) => <li className="break-words" key={`${work.id}-${index}`}><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</li>)}
-        </ol>
-        {book.editorNotes ? (
-          <section className="mt-4 rounded-lg border border-stone-200 bg-white p-4" aria-labelledby="order-editor-notes-heading">
-            <h3 id="order-editor-notes-heading" className="font-semibold">編者のことば（印刷内容を確認）</h3>
-            {book.editorNotes.introduction ? <div className="mt-3"><p className="text-sm font-medium">はじめに</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.introduction}</p></div> : null}
-            {book.editorNotes.closing ? <div className="mt-3"><p className="text-sm font-medium">{book.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"}</p><p className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm leading-6">{book.editorNotes.closing.text}</p></div> : null}
-          </section>
-        ) : null}
-        <p className="mt-4 font-semibold" aria-live="polite">価格：{priceLabel}</p>
-      <p className="mt-2 break-words text-sm text-stone-600">
-          {declaredPageCount
-            ? confirmedPrice ? `仕上がり：${declaredPageCount}ページ` : `仕上がりページ数（目安）：${declaredPageCount}ページ。内容確認後に確定します。`
-            : "仕上がりページ数を確認しています。"}
-        </p>
-      </section>
+      {bookSummary}
 
       {SERVER_PREPRINT && <div className="mt-4 rounded-xl bg-stone-50 p-4 text-sm">
         <p role="status">{preparation}</p>
         {retryMode && <button className="mt-2 min-h-11 underline" type="button" onClick={() => void retryPreprint()}>もう一度確認する</button>}
       </div>}
       {step === "form" ? (
-        <form className="mt-8 space-y-5" onSubmit={continueToConfirmation} noValidate>
+        <form className="mt-8 space-y-4" onSubmit={continueToConfirmation} noValidate>
           {privateStagingTestMode ? (
             <section className="rounded-xl border border-amber-300 bg-amber-50 p-5">
               <h2 className="text-xl font-bold">配送なしの本人限定テスト</h2>
@@ -1024,7 +1056,7 @@ export default function OrderPage() {
           {field("postalCode", "郵便番号", "text", { autoComplete: "postal-code", inputMode: "numeric" })}
           <label className="block">
             <span className="mb-1 block font-medium">都道府県<span className="ml-1 text-red-700">*</span></span>
-            <select className="w-full rounded-md border border-stone-300 bg-white px-3 py-2" required value={customer.prefecture} onChange={(event) => updateCustomer("prefecture", event.target.value)} aria-invalid={Boolean(fieldErrors.prefecture)}>
+            <select className="min-h-11 w-full rounded-md border border-stone-300 bg-white px-3 py-2" required value={customer.prefecture} onChange={(event) => updateCustomer("prefecture", event.target.value)} aria-invalid={Boolean(fieldErrors.prefecture)}>
               <option value="">選択してください</option>
               {JAPANESE_PREFECTURES.map((prefecture) => <option key={prefecture} value={prefecture}>{prefecture}</option>)}
             </select>
@@ -1040,34 +1072,29 @@ export default function OrderPage() {
         </form>
       ) : (
         <section className="mt-8" aria-labelledby="confirm-heading">
-          <p className="text-sm font-semibold text-stone-500">次の工程：本の内容を確認</p>
+          <p className="text-sm font-semibold text-stone-500">お届け先に間違いがないかご確認ください。</p>
           <h2 id="confirm-heading" className="mt-1 text-xl font-bold">{privateStagingTestMode ? "作品・ページ・表紙を確認" : "配送先を確認"}</h2>
           {privateStagingTestMode ? <p className="mt-4 rounded-xl bg-stone-50 p-5">このテストでは住所・連絡先を収集せず、注文・決済は本人限定の別記録に保存します。通知、発送、業務注文台帳への登録はありません。</p> :
-          <dl className="mt-4 grid grid-cols-1 gap-3 rounded-xl bg-stone-50 p-5 sm:grid-cols-2">
-            <dt>氏名</dt><dd className="break-words">{customer.name}</dd>
-            <dt>郵便番号</dt><dd className="break-words">{customer.postalCode}</dd>
-            <dt>都道府県</dt><dd className="break-words">{customer.prefecture}</dd>
-            <dt>市区町村</dt><dd className="break-words">{customer.city}</dd>
-            <dt>番地・建物名</dt><dd className="break-words">{customer.address}</dd>
-            <dt>電話番号</dt><dd className="break-words">{customer.phone}</dd>
-            <dt>メールアドレス</dt><dd className="break-words">{customer.email}</dd>
-          </dl>}
+          deliverySummary}
           {!SERVER_PREPRINT && <p className="mt-4 rounded-lg bg-amber-50 p-4">{privateStagingTestMode
             ? "本文と表紙の検証後に、配送なしのテスト価格を表示します。内容と金額の確認が終わるまで決済へ進めません。"
             : "本文と表紙の確認後に、税込・送料込みの価格が表示されます。確認が終わるまでお支払いには進めません。"}</p>}
           {!SERVER_PREPRINT && AUTO_FILE_GENERATION_ENABLED && uploadMode === "automatic" && (
-            <button type="button" onClick={() => setUploadMode("manual")} disabled={saving} className="mt-5 min-h-11 text-sm text-stone-600 underline underline-offset-4 disabled:opacity-50">
-              すでに作成した本のデータを使う
-            </button>
+            <details className="mt-4 text-sm text-stone-600">
+              <summary className="min-h-11 cursor-pointer py-3">その他の方法</summary>
+              <button type="button" onClick={() => setUploadMode("manual")} disabled={saving} className="min-h-11 underline">ファイルを指定する（旧方式）</button>
+            </details>
           )}
           {SERVER_PREPRINT ? null : uploadMode === "automatic" ? (
-            <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-5" aria-label="自動ファイル生成">
-              <h3 className="font-bold">本文PDFと見開きカバーを自動生成</h3>
-              <p className="mt-2 text-sm text-stone-700">選んだ作品の順番と表紙設定を使ってデータを作成します。内容の確認後、価格が表示されます。</p>
+            <section aria-live="polite">
+              {saving && <div className="mt-4 rounded-xl bg-stone-50 p-4">
+                <h3 className="font-bold">あなたの本を仕上げています</h3>
+                <p className="mt-2 text-sm">本の仕上がりと価格を確認できるよう準備しています。</p>
+              </div>}
               {!isSubmissionPageCount(declaredPageCount ?? -1) && <p className="mt-3 text-sm text-amber-800">完成した本の画面で本文を確認してから、もう一度お進みください。</p>}
             </section>
           ) : (
-            <details className="mt-5 rounded-xl border border-stone-200 bg-white p-5" open={!AUTO_FILE_GENERATION_ENABLED}>
+            <details className="mt-4 rounded-xl border border-stone-200 bg-white p-5" open={!AUTO_FILE_GENERATION_ENABLED}>
               <summary className="cursor-pointer font-bold">作成済みの本のデータを使う</summary>
               <section className="pt-3" aria-label="本のデータ選択">
                 {DIRECT_UPLOAD_EXPERIMENT ? (
@@ -1089,12 +1116,12 @@ export default function OrderPage() {
             </details>
           )}
           {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
-          <div className="mt-5 flex flex-wrap gap-3">
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <button className="rounded-lg border border-stone-400 px-5 py-3" type="button" onClick={() => { setError(""); setStep("form"); }} disabled={saving}>戻って修正する</button>
             <button className="rounded-lg bg-stone-900 px-5 py-3 font-bold text-white disabled:opacity-50" type="button" onClick={() => void (SERVER_PREPRINT ? confirmDelivery() : submitDraft())} disabled={saving || (SERVER_PREPRINT && !checkoutSummary?.filesVerified) || (uploadMode === "manual" && (!bodyPdfFile || !coverPngFile)) || (uploadMode === "automatic" && !isSubmissionPageCount(declaredPageCount ?? -1))}>
-              {SERVER_PREPRINT ? (saving ? "保存中…" : confirmedPrice ? "配送先を確定してお支払いへ" : "本の確認中…") : saving
-                ? usesDirectUpload ? "本のデータを送信中……" : "本のデータを準備・確認中……"
-                : usesDirectUpload ? "本のデータを送信して確認する" : uploadMode === "automatic" ? "本を生成して確認する" : "本のデータを送信する"}
+              {SERVER_PREPRINT ? (saving ? "保存中…" : confirmedPrice ? "配送先を確定して最終確認へ" : "本の確認中…") : saving
+                ? usesDirectUpload ? "本のデータを送信中……" : "仕上がりを確認中…"
+                : usesDirectUpload ? "本のデータを送信して確認する" : uploadMode === "automatic" ? "仕上がりと価格を確認する" : "本のデータを送信する"}
             </button>
           </div>
         </section>

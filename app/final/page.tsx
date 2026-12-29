@@ -1622,7 +1622,7 @@ export default function FinalPage() {
         <section className="print-controls mb-6 w-full max-w-3xl rounded-xl bg-white p-4 text-stone-800 shadow sm:p-6" aria-label="本の完成確認と操作">
           <CreationProgress currentStep={3} />
           <h1 className="text-2xl font-bold">本の完成を確認</h1>
-          <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。価格は入稿ファイルの検証後にサーバーで確定します。</p>
+          <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。次の画面で税込・送料込みの価格を確認できます。</p>
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
           <p className="mt-4 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
           {hasTextCompositionIssue && <section className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert" aria-label="本文の印刷前確認">
@@ -1696,7 +1696,7 @@ export default function FinalPage() {
               <button className="min-h-14 w-full break-words rounded-xl bg-emerald-900 px-5 py-4 text-lg font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50" type="button" onClick={openOrder} disabled={!submissionPageCountValid}>
                 注文内容を確認して進む
               </button>
-              <p className="mt-2 text-xs text-stone-500">この段階では決済されません。ファイル検証・価格確認の後に決済へ進みます。</p>
+              <p className="mt-2 text-xs text-stone-500">この段階では決済されません。仕上がりと価格を確認してから、お支払いに進みます。</p>
             </div>
           )}
           {works.some((work) => work.error) && (
@@ -1712,7 +1712,7 @@ export default function FinalPage() {
               </button>
             </div>
           )}
-          {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">{process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" ? "本人限定テストでは印刷データをローカルの隔離先に保存し、運営画面から取得できます。発送は行いません。" : "印刷用データはブラウザーへ渡しません。ご注文後に製造用データを生成し、管理された保管先へ保存します。"}</p>}
+          {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">{process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" ? "本人限定テストでは印刷データをローカルの隔離先に保存し、運営画面から取得できます。発送は行いません。" : "書名や表紙を変えたいときは「表紙を確認・変更」から戻れます。"}</p>}
           {canPrint && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && (
             <section className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3" aria-label="開発用の確認PDF">
               <button

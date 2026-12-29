@@ -9,6 +9,7 @@ import {
   CoverStyle,
   CoverColor,
   type BookData,
+  bookLayoutKey,
 } from "@/lib/book";
 import { useBookDraftAutosave } from "@/lib/use-book-draft-autosave";
 import { calculateCoverLayout, isSubmissionPageCount } from "@/lib/production";
@@ -20,15 +21,7 @@ type CoverPageCount = { bodyPdfPageCount: number; worksKey: string };
 const PREVIEW_ONLY_BODY_PAGE_COUNT = 80;
 
 function storedPageCountMatchesWorks(worksKey: string, book: BookData | null): boolean {
-  if (!book) return false;
-  try {
-    const parsed = JSON.parse(worksKey) as { works?: unknown };
-    const storedWorks = parsed && Array.isArray(parsed.works) ? parsed.works : null;
-    const currentWorks = book.works.map((work) => [work.id, work.title, work.author, work.xhtmlUrl]);
-    return storedWorks !== null && JSON.stringify(storedWorks) === JSON.stringify(currentWorks);
-  } catch {
-    return false;
-  }
+  return !!book && worksKey === bookLayoutKey(book);
 }
 
 export default function CoverPage() {
@@ -126,14 +119,14 @@ export default function CoverPage() {
       style={{
         maxWidth: "900px",
         margin: "0 auto",
-        padding: "50px 20px 100px",
+        padding: "24px 16px 48px",
       }}
     >
       <CreationProgress
         currentStep={2}
         allowCompletedNavigation={saveState === "idle" || saveState === "saved"}
       />
-      <div style={{ marginBottom: "18px" }}>
+      <div style={{ marginBottom: "16px" }}>
         <DraftSaveStatus loadState={loadState} saveState={saveState} onRetry={() => flushDraft()} />
       </div>
       <button
@@ -148,14 +141,14 @@ export default function CoverPage() {
         style={{
           fontSize: "32px",
           fontWeight: "bold",
-          marginBottom: "40px",
+          marginBottom: "24px",
         }}
       >
         表紙を作る
       </h1>
 
       {/* 本のタイトル */}
-      <section style={{ marginBottom: "35px" }}>
+      <section style={{ marginBottom: "24px" }}>
         <h2
           style={{
             fontSize: "20px",
@@ -185,7 +178,7 @@ export default function CoverPage() {
       </section>
 
       {/* 編者 */}
-      <section style={{ marginBottom: "35px" }}>
+      <section style={{ marginBottom: "24px" }}>
         <h2
           style={{
             fontSize: "20px",
@@ -215,7 +208,7 @@ export default function CoverPage() {
       </section>
 
       {/* 表紙スタイル */}
-      <section style={{ marginBottom: "35px" }}>
+      <section style={{ marginBottom: "24px" }}>
         <h2
           style={{
             fontSize: "20px",
@@ -284,7 +277,7 @@ export default function CoverPage() {
               display: "flex",
               alignItems: "center",
               gap: "10px",
-              padding: "8px 14px",
+              minHeight: "44px", padding: "8px 16px",
               borderRadius: "6px",
               border: coverStyle === "botanical" ? "2px solid #111" : "1px solid #ccc",
               background: coverStyle === "botanical" ? "#f0f0f0" : "#fff",
@@ -308,7 +301,7 @@ export default function CoverPage() {
       </section>
 
       {/* 表紙カラー */}
-      <section style={{ marginBottom: "45px" }}>
+      <section style={{ marginBottom: "32px" }}>
         <h2
           style={{
             fontSize: "20px",

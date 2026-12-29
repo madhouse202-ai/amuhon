@@ -224,3 +224,10 @@ body {
     font: 12pt/1.6 sans-serif;
   }
 }
+
+@media screen {
+  :where(a, button, input, textarea, select, summary):focus-visible {
+    outline: 3px solid #26728a;
+    outline-offset: 3px;
+  }
+}

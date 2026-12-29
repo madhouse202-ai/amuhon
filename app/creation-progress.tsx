@@ -16,14 +16,14 @@ export function CreationProgress({
   allowCompletedNavigation?: boolean;
 }) {
   return (
-    <nav aria-label="本づくりの工程" className="mb-6">
+    <nav aria-label="本づくりの工程" className="mb-4">
       <ol className="grid grid-cols-3 gap-2 text-center text-xs sm:text-sm">
         {STEPS.map((step, index) => {
           const stepNumber = index + 1;
           const isCurrent = stepNumber === currentStep;
           const isComplete = stepNumber < currentStep;
           const className = [
-            "flex min-h-10 min-w-0 items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 sm:gap-2 sm:px-3",
+            "flex min-h-11 min-w-0 items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 sm:gap-2 sm:px-3",
             isCurrent
               ? "bg-stone-800 font-bold text-white"
               : isComplete
@@ -33,7 +33,7 @@ export function CreationProgress({
           const content = (
             <>
               <span aria-hidden="true" className="shrink-0 font-semibold">{stepNumber}</span>
-              <span className="truncate">{step.label}</span>
+              <span className="break-words">{step.label}</span>
             </>
           );
 

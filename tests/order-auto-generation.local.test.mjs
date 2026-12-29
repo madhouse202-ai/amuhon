@@ -171,19 +171,19 @@ test("local order UI generates and validates both assets without file selection"
     await page.getByLabel("電話番号").fill("0312345678");
     await page.getByLabel("メールアドレス").fill("local-test@example.invalid");
     await page.getByRole("button", { name: "配送先を確認する" }).click();
-    await page.getByRole("heading", { name: "本文PDFと見開きカバーを自動生成" }).waitFor();
+    await page.getByRole("heading", { name: "配送先を確認" }).waitFor();
     assert.equal(await page.locator('input[type="file"]').count(), 0, "Automatic mode must not render file pickers.");
     const orderPdfResponsePromise = page.waitForResponse((response) =>
       new URL(response.url()).pathname === "/api/dev/order-pdf", { timeout: 180_000 },
     );
-    await page.getByRole("button", { name: "本を生成して確認する" }).click();
+    await page.getByRole("button", { name: "仕上がりと価格を確認する" }).click();
     const orderPdfResponse = await orderPdfResponsePromise;
     if (!orderPdfResponse.ok()) {
       assert.fail(`ORDER_PDF_HTTP_${orderPdfResponse.status()} diagnostic=${orderPdfResponseDiagnostic ?? "none"}`);
     }
     try {
       await page.waitForFunction(() => {
-        const generated = [...document.querySelectorAll("h1, h2, h3")].some((element) => element.textContent?.trim() === "本のデータを受け取りました");
+        const generated = [...document.querySelectorAll("h1, h2, h3")].some((element) => element.textContent?.trim() === "ご注文内容の確認");
         const failed = [...document.querySelectorAll('[role="alert"]')].some((element) => element.textContent?.includes("本文PDFを作成できませんでした"));
         return generated || failed;
       }, null, { timeout: 180_000 });
@@ -196,10 +196,14 @@ test("local order UI generates and validates both assets without file selection"
       const diagnosticCode = /診断コード: ([A-Z][A-Z0-9_]{2,63})/u.exec(generationFailure)?.[1] ?? "MISSING_DIAGNOSTIC_CODE";
       assert.fail(`Order-screen PDF generation failed with ${diagnosticCode}.`);
     }
-    await page.getByRole("heading", { name: "本のデータを受け取りました" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("heading", { name: "ご注文内容の確認" }).waitFor({ timeout: 10_000 });
     await page.getByText(/本の内容：確認済み/).waitFor({ timeout: 30_000 });
     await page.locator("p").filter({ hasText: "1,980" }).filter({ hasText: "税込・送料込み" }).waitFor({ timeout: 30_000 });
 
+    const pay = page.getByRole("button", { name: "お支払いへ進む" });
+    assert.equal(await pay.isDisabled(), true);
+    await page.getByRole("checkbox").check();
+    assert.equal(await pay.isEnabled(), true);
     assert.equal(draftRequestCount, 1);
     assert.equal(uploadRequestCount, 1);
     assert.ok(statusRequestCount >= 1);
