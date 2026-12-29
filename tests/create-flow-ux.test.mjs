@@ -63,7 +63,9 @@ test("work discovery opens on real author and work shelves while keeping search 
   assert.match(createPage, /KanaIndex label="作家一覧の五十音索引"/);
   assert.match(createPage, /KanaIndex label="作品一覧の五十音索引"/);
   assert.match(createPage, /availableLetters/);
-  assert.match(createPage, /writing-mode:vertical-rl|writing-mode: vertical-rl|\[writing-mode:vertical-rl\]/);
+  assert.match(await source("../app/globals.css"), /\.spine-line\s*\{[^}]*writing-mode: vertical-rl[^}]*text-overflow: ellipsis/);
+  assert.match(createPage, /<SpineTitle title=\{work.title\}/);
+  assert.doesNotMatch(createPage, /max-h-\[52vh\]|lg:max-h-\[calc\(100dvh/);
   assert.match(createPage, /role="dialog"[\s\S]*aria-modal="true"/);
   assert.match(createPage, /onDetails=\{showWorkDetails\}/);
   assert.match(createPage, /event\.key === "Escape"/);

@@ -238,6 +238,35 @@ function groupShelfRows(works: Work[], capacity: number): Work[][] {
   return Array.from({ length: rowCount }, (_, index) => works.slice(index * rowSize, (index + 1) * rowSize)).filter((row) => row.length > 0);
 }
 
+// Keep the author's column independent even when a title needs two lines.
+function SpineTitle({ title }: { title: string }) {
+  const chars = Array.from(title);
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const [limit, setLimit] = useState(9);
+  useEffect(() => {
+    const line = lineRef.current;
+    if (!line || chars.length <= 9) return;
+    const observer = new ResizeObserver(() => {
+      const size = parseFloat(getComputedStyle(line).fontSize);
+      setLimit(Math.max(1, Math.floor(line.clientHeight / size)));
+    });
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [chars.length]);
+  let split = Math.min(limit, Math.ceil(chars.length / 2));
+  if (/[（「『【〈《]/u.test(chars[split-1])) split--;
+  else if (/[、。）」』】〉》]/u.test(chars[split])) split += split < limit ? 1 : -1;
+  const long = chars.length > 9;
+  const columns = long ? [chars.slice(0, split).join(""), chars.slice(split).join("")] : [title];
+  return (
+    <span aria-hidden="true" className="spine-title font-serif font-semibold" title={title}>
+      {columns.map((line, i) => (
+        <span ref={i === 0 ? lineRef : undefined} key={i} className="spine-line" style={{ fontSize: long ? "clamp(.8125rem, 28cqw, 1rem)" : chars.length > 6 ? ".9375rem" : "1.0625rem" }}>{line}</span>
+      ))}
+    </span>
+  );
+}
+
 function spineStyle(work: Work, index: number): { backgroundColor: string; height: number } {
   const palettes = ["#7f3f37", "#3d6255", "#4a5878", "#805a34", "#58465f", "#506d79"];
   const hash = Array.from(work.id).reduce((sum, character) => sum + character.charCodeAt(0), index * 13);
@@ -341,39 +370,39 @@ function SelectedBookPanel({
       {works.length === 0 ? (
         <p className="mt-4 text-sm text-stone-500">本棚から作品を選ぶと、ここに並びます。</p>
       ) : (
-        <ol className="mt-4 max-h-[52vh] space-y-2 overflow-y-auto pr-1">
+        <ol className="mt-3 divide-y divide-stone-200">
           {works.map((work, index) => {
             const estimate = estimates[work.id] ?? { status: "idle" as const };
             const estimatedBodyPages = bodyPageCounts[index];
             return (
-              <li key={work.id} className="rounded-xl bg-stone-50 p-3">
-                <div className="min-w-0">
+              <li key={work.id} className="flex items-center justify-between gap-2 py-2">
+                <div className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="break-words text-sm font-medium"><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title}</p>
                   <p className="mt-1 break-words text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
-                  <p className="mt-1 text-xs text-stone-500">青空文庫の文字遣い種別：{work.textStyle ?? "不明"}</p>
                   <p className="mt-1 text-xs text-stone-600">
                     {estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
                     {estimatedBodyPages === null && (estimate.status === "error" || estimate.status === "ready") && <button type="button" onClick={() => onRetry(work)} className="ml-2 min-h-8 underline underline-offset-2">再計算</button>}
                   </p>
                 </div>
-                <div className="mt-2 flex justify-end gap-1">
-                  <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-11 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↑</button>
-                  <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-11 min-w-10 rounded-lg bg-white px-2 text-sm shadow-sm disabled:opacity-35">↓</button>
-                  <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="min-h-11 rounded-lg bg-white px-3 text-sm shadow-sm disabled:opacity-50">削除</button>
+                <div className="grid shrink-0 grid-cols-2 gap-1">
+                  <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↑</button>
+                  <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↓</button>
+                  <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="col-span-2 min-h-11 rounded-lg text-sm text-stone-600 disabled:opacity-50">削除</button>
                 </div>
               </li>
             );
           })}
         </ol>
       )}
-      <p className="mt-4 border-t border-stone-200 pt-3 text-sm text-stone-700" role="status">
+      {children}
+      <div className="sticky bottom-0 z-10 mt-3 border-t border-stone-200 bg-white pt-3 pb-[max(8px,env(safe-area-inset-bottom))]">
+      <p className="text-sm text-stone-700" role="status">
         {finishedLayout
           ? `本文合計：約${finishedLayout.bodyPageCount}ページ　仕上がり予想ページ数：約${finishedLayout.totalPageCount}ページ`
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
-      <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付と2ページ単位の調整を含む目安です。本文の取得が完了してから表示し、最終ページ数と価格は完成時に確定します。</p>
-      {children}
       <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className="mt-4 min-h-12 w-full rounded-xl bg-stone-800 px-4 py-3 font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40">表紙を作る</button>
+      </div>
     </section>
   );
 }
@@ -472,17 +501,21 @@ export default function CreatePage() {
   const [isRefreshingShelf, setIsRefreshingShelf] = useState(false);
   const [detailWork, setDetailWork] = useState<Work | null>(null);
   const [mobileBookOpen, setMobileBookOpen] = useState(false);
+  const shelfOffset = useRef(0);
   const panelClose = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!mobileBookOpen) return;
     const opener = document.activeElement;
+    const offset = shelfOffset.current;
     const wide = window.matchMedia("(min-width: 64rem)");
     const close = () => { if (wide.matches) setMobileBookOpen(false); };
     wide.addEventListener("change", close);
     panelClose.current?.focus();
+    window.scrollTo(0, 0);
     return () => {
       wide.removeEventListener("change", close);
-      if (opener instanceof HTMLElement) opener.focus();
+      if (opener instanceof HTMLElement) opener.focus({preventScroll:true});
+      window.scrollTo(0, offset);
     };
   }, [mobileBookOpen]);
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -502,7 +535,7 @@ export default function CreatePage() {
     if (!shelf) return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
-      const minWidth = width < 440 ? 56 : 52;
+      const minWidth = width < 440 ? 56 : 53;
       setCapacity(Math.max(1, Math.floor((width + 4) / minWidth)));
     });
     observer.observe(shelf);
@@ -870,7 +903,7 @@ export default function CreatePage() {
 
         {/* 本棚からの選書を基本にし、検索も同じ画面から使えるようにする */}
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(18rem,25vw,23rem)]">
-        <div inert={mobileBookOpen} className="min-w-0">
+        <div className={mobileBookOpen ? "hidden lg:block" : "min-w-0"}>
         <section className="mt-0" aria-labelledby="work-discovery-heading">
           <h2 id="work-discovery-heading" className="sr-only">本棚から探す</h2>
           <div className="flex flex-wrap gap-1 text-sm font-semibold sm:gap-2" aria-label="作品の見つけ方">
@@ -931,8 +964,7 @@ export default function CreatePage() {
                               const style = spineStyle(work, index + rowIndex * row.length);
                               const selected = isSelected(work.id);
                               const displayAuthor = formatAozoraAuthorDisplayName(work.author);
-                              const authorLength = Array.from(displayAuthor).length;
-                              const titleLength = Array.from(work.title).length;
+
                               const fullTitle = work.title + "　／　" + displayAuthor;
                               return (
                                 <button
@@ -944,15 +976,13 @@ export default function CreatePage() {
                                   title={fullTitle}
                                   onMouseEnter={()=>setCaption(fullTitle)} onMouseLeave={()=>setCaption("")}
                                   onFocus={()=>setCaption(fullTitle)} onBlur={()=>setCaption("")}
-                                  className="relative flex min-w-0 max-w-24 flex-1 items-stretch justify-center gap-1 overflow-hidden rounded-t border border-black/20 px-1 py-3 text-[#fff8e9] shadow-md transition hover:-translate-y-1 focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-amber-800"
+                                  className="relative flex min-w-0 max-w-24 flex-1 items-stretch justify-center gap-1 overflow-hidden rounded-t border border-black/20 px-0.5 py-2 [container-type:size] text-[#fff8e9] shadow-md transition hover:-translate-y-1 focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-amber-800"
                                   style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 172px, 46vw), 232px) - ${style.height}px)` }}
                                 >
                                   <span aria-hidden="true" className="absolute inset-y-0 left-1 w-px bg-white/20" />
-                                  {selected && <span aria-hidden="true" className="absolute left-1 top-1 grid size-5 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
-                                  <span aria-hidden="true" title={displayAuthor} className="max-w-[38%] overflow-hidden text-right text-xs leading-tight text-[#fff5dc] [writing-mode:vertical-rl] [overflow-wrap:anywhere]"
-                                    style={{whiteSpace: authorLength <= 9 ? "nowrap" : "normal"}}>{displayAuthor}</span>
-                                  <span aria-hidden="true" title={work.title} className="max-w-[60%] overflow-hidden text-left font-serif font-semibold leading-tight tracking-wide [writing-mode:vertical-rl] [overflow-wrap:anywhere]"
-                                    style={{fontSize: titleLength > 14 ? "0.8125rem" : titleLength > 8 ? "0.9375rem" : "1.0625rem"}}>{work.title}</span>
+                                  {selected && <span aria-hidden="true" className="absolute left-0 top-0 z-10 grid size-4 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
+                                  <span aria-hidden="true" title={displayAuthor} className="spine-line shrink-0 text-right text-xs text-[#fff5dc]">{displayAuthor}</span>
+                                  <SpineTitle title={work.title} />
                                 </button>
                               );
                             })}
@@ -1069,10 +1099,9 @@ export default function CreatePage() {
           )}
         </section>
         </div>
-        <aside className={mobileBookOpen ? "fixed inset-0 z-50 flex items-end bg-stone-950/45 lg:sticky lg:top-4 lg:block lg:bg-transparent" : "hidden lg:sticky lg:top-4 lg:block"} aria-label="選択中の本"
-          onMouseDown={e=>{if(e.target===e.currentTarget)setMobileBookOpen(false)}}
+        <aside className={mobileBookOpen ? "min-w-0" : "hidden min-w-0 lg:block"} aria-label="選択中の本"
           onKeyDown={e=>{if(e.key==="Escape")setMobileBookOpen(false)}}>
-          <div role={mobileBookOpen ? "dialog" : undefined} aria-modal={mobileBookOpen || undefined} aria-label="選択した作品" className="max-h-[88dvh] w-full min-w-0 overflow-y-auto rounded-t-2xl bg-white lg:max-h-[calc(100dvh-2rem)] lg:rounded-2xl">
+          <div className="w-full min-w-0 rounded-2xl bg-white">
             <button ref={panelClose} type="button" className="ml-4 mt-3 min-h-11 rounded-lg border border-stone-300 px-4 lg:hidden" onClick={()=>setMobileBookOpen(false)}>閉じる</button>
           <SelectedBookPanel
             headingId="selected-book-desktop-heading"
@@ -1100,13 +1129,13 @@ export default function CreatePage() {
         </div>
         </div>
 
-        <div inert={mobileBookOpen} className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-[#fffdf8] p-3 shadow-[0_-6px_22px_rgba(0,0,0,.12)] lg:hidden">
+        <div hidden={mobileBookOpen} className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-[#fffdf8] p-3 shadow-[0_-6px_22px_rgba(0,0,0,.12)] lg:hidden">
           <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold">あなたの本 · {selectedWorks.length}作品</p>
               <p className="truncate text-xs text-stone-600">{selectedWorks.length === 0 ? "本棚から作品を選んでください" : selectedWorks.map((work) => work.title).join("・")}</p>
             </div>
-            <button type="button" onClick={() => setMobileBookOpen(true)} aria-expanded={mobileBookOpen} className="min-h-11 shrink-0 rounded-lg bg-stone-800 px-4 py-2 text-sm font-semibold text-white">内容を見る</button>
+            <button type="button" onClick={() => { shelfOffset.current = window.scrollY; setMobileBookOpen(true); }} aria-expanded={mobileBookOpen} className="min-h-11 shrink-0 rounded-lg bg-stone-800 px-4 py-2 text-sm font-semibold text-white">内容を見る</button>
           </div>
         </div>
         {detailWork && (

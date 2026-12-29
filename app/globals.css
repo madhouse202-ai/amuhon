@@ -231,3 +231,18 @@ body {
     outline-offset: 3px;
   }
 }
+
+.spine-title {
+  display: flex;
+  flex-direction: row-reverse;
+  min-width: 0;
+  gap: 1px;
+}
+.spine-line {
+  writing-mode: vertical-rl;
+  line-height: 1.08;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 0;
+}
