@@ -410,3 +410,21 @@ test("a ruby between gaiji marker and note preserves the reading and blocks unkn
   assert.deepEqual(tokenizeAozoraText("｜※《しぶき》［＃「さんずい＋散」、261-9］"), [{type:"text", text:"｜潵《しぶき》"}]);
   assert.ok(tokenizeAozoraText("｜※《うね》［＃「亠／（田＋久）」、200-7］")[0].text.includes(UNRESOLVED_AOZORA_GAIJI_MARKER));
 });
+
+test("Roman numerals stay upright without treating English words as chapter labels", () => {
+  const text = "ⅠⅡⅢⅣ第IV章　III　I love winter. Book IV is here. MIX 第12章";
+  const units = splitTextIntoColumns(text).flat();
+  const runs = groupLayoutUnitsForRendering(units);
+  assert.deepEqual(runs.filter(r => r.kind === "tate-chu-yoko").map(r => r.text),
+    ["Ⅰ","Ⅱ","Ⅲ","Ⅳ","IV","III","12"]);
+  assert.ok(runs.filter(r => r.kind === "tate-chu-yoko").every(r => r.advanceEm === 1));
+  assert.deepEqual(runs.filter(r => r.kind === "latin-word").map(r => r.text),
+    ["I","love","winter.","Book","IV","is","here.","MIX"]);
+  assert.equal(runs.map(r => r.text).join(""), "　" + text);
+});
+
+test("standalone Roman headings do not join the following English sentence", () => {
+  const units = splitTextIntoColumns("雪の庭\nI　II　III　IV\nI love win\nter.").flat();
+  assert.deepEqual(units.filter(u => u.kind === "tate-chu-yoko").map(u => u.text), ["I","II","III","IV"]);
+  assert.deepEqual(units.filter(u => u.kind === "latin-word").map(u => u.text), ["I","love","winter."]);
+});

@@ -178,9 +178,24 @@ function isLatinInlineDigitRun(text: string, start: number, end: number): boolea
     /^\s*[A-Za-z][A-Za-z0-9.,:/-]*/u.test(right);
 }
 
+/** Keep literal Roman numeral code points. ASCII I/V/X need numbering context. */
+export function romanNumeralAt(text: string, start: number): string | undefined {
+  const first = text[start];
+  if (!first) return;
+  if (/[Ⅰ-ⅿ]/u.test(first)) return first;
+  if (!/[IVX]/u.test(first)) return;
+  const marker = /^(?:XII|XI|IX|VIII|VII|VI|IV|III|II|I|V|X)(?![\p{Script=Latin}\p{M}\d])/u.exec(text.slice(start))?.[0];
+  if (!marker) return;
+  const left = text.slice(0, start);
+  const right = text.slice(start + marker.length);
+  if (/[\p{Script=Latin}\p{M}\d]$/u.test(left)) return;
+  if (/第$/u.test(left) || /^[章節巻編篇部幕話項]/u.test(right)) return marker;
+  if (/(?:^|[\n　（「【])$/u.test(left) && /^(?:$|[\n　）」】])/u.test(right)) return marker;
+}
+
 function plainTextUnits(text: string, measureLatinWord?: LatinWordMeasurer): LayoutUnit[] {
   const units: LayoutUnit[] = [];
-  const latinWord = /[\p{Script=Latin}\p{M}]+(?:[’'ʼ\-‐‑][\p{Script=Latin}\p{M}]+)*/uy;
+  const latinWord = /(?:(?![Ⅰ-ⅿ])[\p{Script=Latin}\p{M}])+(?:[’'ʼ\-‐‑](?:(?![Ⅰ-ⅿ])[\p{Script=Latin}\p{M}])+)*/uy;
   const completeWord = (start: number, initial: string) => {
     let word = initial;
     let next = start + initial.length;
@@ -202,6 +217,12 @@ function plainTextUnits(text: string, measureLatinWord?: LatinWordMeasurer): Lay
   };
   let cursor = 0;
   while (cursor < text.length) {
+    const numeral = romanNumeralAt(text, cursor);
+    if (numeral) {
+      units.push({ type: "text", text: numeral, advanceEm: 1, kind: "tate-chu-yoko" });
+      cursor += numeral.length;
+      continue;
+    }
     const digits = /^[0-9]+/u.exec(text.slice(cursor))?.[0] ?? "";
     const digitEnd = cursor + digits.length;
     if (digits.length === 2 && !isLatinInlineDigitRun(text, cursor, digitEnd)) {
@@ -438,7 +459,6 @@ export function splitTextIntoColumns(
   const units: LayoutUnit[] = [];
   const paragraphs = text
     .split(/\r?\n(?:[ \t]*\r?\n)+/)
-    .map((paragraph) => paragraph.replace(/\r?\n/g, ""))
     .filter((paragraph) => paragraph.trim());
 
   paragraphs.forEach((paragraph, index) => {
@@ -449,7 +469,20 @@ export function splitTextIntoColumns(
       : paragraphIndent;
     const indent = explicitIndent ?? (normalizedParagraph.startsWith("「") ? 0 : 1);
     if (indent > 0) units.push({ type: "text", text: "　".repeat(indent) });
-    appendLayoutUnits(units, textToLayoutUnits(normalizedParagraph, enableRuby, measureLatinWord));
+    // A standalone chapter number must not merge with the next English word
+    // when soft line breaks are removed. Keep ordinary wrapped prose intact.
+    let prose = "";
+    for (const line of normalizedParagraph.split(/\r?\n/)) {
+      if (/^[IVX]+(?:　+[IVX]+)*$/u.test(line) &&
+          line.split(/　+/u).every(part => romanNumeralAt(part, 0) === part)) {
+        appendLayoutUnits(units, textToLayoutUnits(prose, enableRuby, measureLatinWord));
+        prose = "";
+        appendLayoutUnits(units, textToLayoutUnits(line, enableRuby, measureLatinWord));
+      } else {
+        prose += line;
+      }
+    }
+    appendLayoutUnits(units, textToLayoutUnits(prose, enableRuby, measureLatinWord));
   });
 
   return splitParagraphIntoColumns(units);

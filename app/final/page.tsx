@@ -35,6 +35,7 @@ import {
   CHARS_PER_COLUMN,
   calculateFinishedBookLayout,
   groupLayoutUnitsForRendering,
+  romanNumeralAt,
   padBodyColumnsForPage,
   SOURCE_WORKS_PER_PAGE,
   splitEditorNoteIntoPages,
@@ -92,6 +93,19 @@ const BODY_TOP_OFFSET = "10mm";
 function isIsolatedPdfRenderer(): boolean {
   return typeof window !== "undefined" &&
     (window as Window & { __AMUHON_PDF_RENDERER_V1__?: boolean }).__AMUHON_PDF_RENDERER_V1__ === true;
+}
+
+function verticalTitle(title: string) {
+  const parts = [];
+  let from = 0;
+  for (let i = 0; i < title.length; i++) {
+    const marker = romanNumeralAt(title, i);
+    if (!marker) continue;
+    parts.push(title.slice(from, i), <span key={i} className="print-character-cell--tate-chu-yoko">{marker}</span>);
+    from = i + marker.length;
+    i = from - 1;
+  }
+  return from ? [...parts, title.slice(from)] : title;
 }
 
 function collectLatinWords(works: readonly WorkText[], data: BookData): string[] {
@@ -456,7 +470,7 @@ function TitlePage({
             fontWeight: 400,
           }}
         >
-          {title}
+          {verticalTitle(title)}
         </div>
 
         {author ? (
@@ -546,7 +560,7 @@ function TableOfContents({
                 }}
               >
                 <span data-noto-inspection-kind={bodyTypography === "noto-serif-jp" ? "toc" : undefined}>
-                  {title}
+                  {verticalTitle(title)}
                   {work?.author?.trim() ? `　${formatAozoraAuthorDisplayName(work.author).trim()}` : ""}
                   {"　"}
                 </span>
