@@ -1,0 +1,160 @@
+.shop {
+  --paper: #f6ebd9;
+  --ink: #302219;
+  --serif: "Noto Serif JP", "Yu Mincho", "Hiragino Mincho ProN", "MS PMincho", serif;
+  position: relative;
+  color: var(--paper);
+  background: #281b12;
+  font-family: "Yu Gothic", "Hiragino Kaku Gothic ProN", sans-serif;
+  line-height: 1.7;
+}
+.shop :is(h1,h2,h3,.brand,.action) { font-family: var(--serif); font-weight: 700; }
+.shop a:focus-visible { outline: 3px solid #ffe29a; outline-offset: 4px; }
+.shop svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.header {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  margin: auto;
+  width: min(82%, 1320px);
+  padding: 0 4%;
+  min-height: 68px;
+  border-radius: 0 0 20px 20px;
+  background: linear-gradient(105deg,#2a1a10,#362417 60%,#21150e);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.brand {
+  position: relative;
+  font-size: 32px;
+  letter-spacing: .12em;
+  line-height: 1.15;
+}
+.brand span { font-size: .72em; vertical-align: middle; filter: sepia(1); }
+.brand small { display: block; text-align: center; padding-left: 3em; letter-spacing: .5em; font: 10px Georgia,serif; }
+.header nav { display: flex; gap: clamp(24px,4vw,72px); letter-spacing: .08em; font-size: 18px; }
+.header nav a { display: flex; align-items: center; min-height: 44px; }
+.header nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
+.hero {
+  position: relative;
+  isolation: isolate;
+  min-height: clamp(496px,38vw,600px);
+  display: flex;
+  align-items: center;
+  padding: 84px 0 64px 26%;
+  background: #301c11;
+  font-family: var(--serif);
+  color: #fff6e7;
+}
+.hero picture, .hero::after { position: absolute; inset: 0; z-index: -1; }
+.hero img { width: 100%; height: 100%; object-fit: cover; object-position: center 57%; }
+.hero::after {
+  content: "";
+  background: linear-gradient(90deg,transparent 17%,#21120780 26%,#21120785 43%,transparent 67%);
+}
+.copy { text-shadow: 0 2px 5px #1e0c04; }
+.copy h1 { font-size: clamp(32px,3vw,52px); letter-spacing: .025em; line-height: 1.38; }
+.copy p {
+  margin: 16px 0 24px;
+  padding-top: 16px;
+  border-top: 1px solid #efd8ae80;
+  width: fit-content;
+  font-size: clamp(18px,1.45vw,24px);
+  letter-spacing: .055em;
+}
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 32px;
+  min-height: 52px;
+  border: 1px solid #fff4dd80;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: clamp(18px,1.45vw,22px);
+  letter-spacing: .04em;
+  text-shadow: none;
+  box-shadow: 0 3px 12px #1d11093d;
+}
+.action svg { width: 1.35em; stroke-width: 3; }
+.action::after { content: ""; width: .46em; height: .46em; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.action:hover { background: #fffaf1; }
+.about {
+  padding: 24px 16px 32px;
+  color: var(--ink);
+  background: radial-gradient(ellipse, #fff7e9, #f3e6d1);
+  text-align: center;
+}
+.shop h2 { font-size: clamp(26px,2.55vw,40px); line-height: 1.45; letter-spacing: .06em; }
+.about h2 { display: flex; align-items: center; justify-content: center; gap: 24px; }
+.about h2::before,.about h2::after { content: ""; width: 13%; border-top: 1px solid #95663e; }
+.about ol { display: grid; grid-template-columns: repeat(3,1fr); max-width: 1240px; margin: 12px auto 0; }
+.about li { position: relative; }
+.about svg { width: 56px; margin: 0 auto 8px; }
+.about h3 { font-size: clamp(21px,1.7vw,28px); }
+.about p { font-size: clamp(16px,1.2vw,19px); margin-top: 4px; }
+.about li + li::before { position: absolute; content: "→"; left: 0; top: 45%; transform: translateX(-50%); font-size: 28px; line-height: 1; }
+.shelf {
+  position: relative;
+  isolation: isolate;
+  padding: 28px 24px 32px;
+  text-align: center;
+  border-block: 5px ridge #825433;
+  background: radial-gradient(ellipse at center, #412718, #1d1009 78%);
+  box-shadow: inset 0 0 36px #160c06;
+}
+@media (min-width: 960px) {
+  .shelf::before, .shelf::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    bottom: 0;
+    left: 0;
+    width: calc(50% - 288px);
+    height: 90%;
+    background:
+      repeating-linear-gradient(90deg,#140a05 0 3px,#160e08a8 4px,transparent 12px,#f6d69214 17px,transparent 30px,#150b05b8 40px),
+      linear-gradient(transparent 12%,#b18955 12% 13%,transparent 13% 15%,#b18955 15% 16%,transparent 16% 82%,#b18955 82% 83%,transparent 83% 86%,#b18955 86% 87%,transparent 87%),
+      repeating-linear-gradient(90deg,#693c28 0 40px,#444535 40px 80px,#773522 80px 120px,#59412a 120px 160px,#303d3e 160px 200px);
+    mask-image: linear-gradient(90deg, #000 55%, transparent);
+    box-shadow: inset 0 12px 16px #170c08a6;
+  }
+  .shelf::after { left: auto; right: 0; transform: scaleX(-1); height: 83%; }
+}
+.shelf p { margin: 8px auto 16px; text-wrap: balance; }
+.shelf .action { background: #414b30; color: #fff8ec; font-size: 18px; }
+.shelf .action:hover { background: #535e40; }
+.shop footer { padding: 16px; text-align: center; font-size: 14px; }
+@media (max-width: 1000px) {
+  .about li + li::before { display: none; }
+  .hero { padding-left: 20%; }
+  .hero::after { background: linear-gradient(90deg,#20110630,#201106ad 20%,#20110694 52%,transparent 84%); }
+}
+@media (max-width: 760px) {
+  .header { position: relative; width: 100%; min-height: 64px; border-radius: 0; }
+  .brand { font-size: 23px; }
+  .header nav { gap: 16px; font-size: 14px; letter-spacing: 0; }
+  .header nav a:first-child { display: none; }
+  .hero { padding: 32px 6% clamp(224px,61vw,355px); min-height: 0; }
+  .hero picture { top: auto; height: min(86vw,490px); }
+  .hero img { object-position: center 68%; }
+  .hero::after { background: linear-gradient(#301c11 0%, #301c11 32%, transparent 64%); }
+  .hero picture::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#301c11,transparent 40%); }
+  .copy h1 { font-size: clamp(24px,7.6vw,38px); letter-spacing: 0; }
+  .copy p { margin: 12px 0 20px; padding-top: 12px; font-size: 16px; }
+  .action { padding: 12px 24px; }
+  .about h2 { font-size: clamp(21px,6vw,28px); gap: 12px; }
+  .about h2::before,.about h2::after { flex: 1; max-width: 64px; }
+  .about ol { grid-template-columns: 1fr; gap: 24px; margin-top: 24px; }
+  .about svg { width: 48px; }
+  .about li + li { padding-top: 24px; border-top: 1px solid #d8c9b5; }
+  .shelf p { max-width: 22em; }
+}
