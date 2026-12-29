@@ -1283,7 +1283,7 @@ export default function FinalPage() {
   if (!latinWordAdvances) {
     return (
       <main style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#eee", fontFamily: "sans-serif" }}>
-        <div>欧文の描画幅を実測しています……</div>
+        <div>ページを整えています…</div>
       </main>
     );
   }
@@ -1595,6 +1595,7 @@ export default function FinalPage() {
     <>
       <main
         className="print-root"
+        data-order-panel={canPrint ? "ready" : undefined}
         data-final-layout-ready={canPrint && latinSpacingReady ? "true" : "false"}
         data-latin-measurement-ready="true"
         data-latin-spacing-validated={latinSpacingReady ? "true" : "false"}
@@ -1622,7 +1623,6 @@ export default function FinalPage() {
         <section className="print-controls mb-6 w-full max-w-3xl rounded-xl bg-white p-4 text-stone-800 shadow sm:p-6" aria-label="本の完成確認と操作">
           <CreationProgress currentStep={3} />
           <h1 className="text-2xl font-bold">本の完成を確認</h1>
-          <p className="mt-2 text-sm text-stone-600">作品の順番・表紙・ページ数を確認して、注文へ進めます。次の画面で税込・送料込みの価格を確認できます。</p>
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
           <p className="mt-4 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
           {hasTextCompositionIssue && <section className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert" aria-label="本文の印刷前確認">
@@ -1633,9 +1633,9 @@ export default function FinalPage() {
               </li>)}
             </ul>
           </section>}
-          {hasLatinSpacingIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">欧文の語間を実際の描画位置で1emと確認できませんでした。印刷用データの作成を停止しました。</p>}
+          {hasLatinSpacingIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">本文の文字間隔を確認できませんでした。仕上がりを確認できるまで、ご注文を停止しています。</p>}
           {canPrint && (
-            <section className="mt-5 rounded-xl border border-stone-200 bg-stone-50 p-4" aria-label="完成した本の内容">
+            <section className="mt-4 rounded-xl bg-stone-50 p-4" aria-label="完成した本の内容">
               <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="min-w-0">
                   <h2 className="break-words text-xl font-bold">{data.title}</h2>
@@ -1643,15 +1643,10 @@ export default function FinalPage() {
                   <div className="mt-4 rounded-lg bg-white p-3 text-sm">
                     <p className="text-stone-500">仕上がりページ数</p>
                     <p className="mt-1 text-lg font-bold">{submissionPageCount}ページ</p>
-                    <p className="mt-1 text-xs leading-5 text-stone-500">目次・編者のことば・作品タイトル・出典・奥付を含む、実際の組版結果です。</p>
-                    {process.env.NODE_ENV === "development" && latinSpacingReady && latinSpacingValidation ? (
-                      <p className="mt-1 text-xs leading-5 text-stone-500" data-testid="latin-spacing-measurement">
-                        欧文の実測 {latinSpacingValidation.pairCount}箇所、語間 {Number(latinSpacingValidation.minMeasuredGapPx ?? 0).toFixed(3)}–{Number(latinSpacingValidation.maxMeasuredGapPx ?? 0).toFixed(3)}px、目標1em {Number(latinSpacingValidation.expectedGapPx ?? 0).toFixed(3)}px、不一致最大 {Number(latinSpacingValidation.maxGapErrorPx ?? 0).toFixed(3)}px、語幅差 {Number(latinSpacingValidation.maxRunWidthErrorPx ?? 0).toFixed(3)}px
-                      </p>
-                    ) : null}
+                    <p className="mt-1 text-xs leading-5 text-stone-500">目次・出典・奥付を含みます。</p>
                   </div>
                 </div>
-                  <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white p-3 sm:w-64 sm:flex-col sm:items-start">
+                  <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white p-3 sm:w-60">
                   <CoverFrontPreview
                     title={data.title}
                     editor={data.editor}
@@ -1665,7 +1660,7 @@ export default function FinalPage() {
                     <p className="mt-1 break-words text-sm text-stone-600">
                       {data.coverStyle === "classic" ? "基本デザイン" : data.coverStyle === "botanical" ? "植物版画" : "自由デザイン"}・{coverSummaryPalette.label}
                     </p>
-                    <button className="mt-2 min-h-10 break-words text-left text-sm font-medium text-emerald-900 underline underline-offset-4" type="button" onClick={openSpreadCover} disabled={!submissionPageCountValid}>
+                    <button className="mt-2 min-h-11 break-words text-left text-sm font-medium text-emerald-900 underline underline-offset-4" type="button" onClick={openSpreadCover} disabled={!submissionPageCountValid}>
                       表紙を確認・変更
                     </button>
                   </div>
@@ -1673,7 +1668,7 @@ export default function FinalPage() {
               </div>
               <div className="mt-4 border-t border-stone-200 pt-3">
                 <h3 className="font-semibold">収録作品（この順番）</h3>
-                <ol className="mt-2 max-h-40 space-y-1 overflow-y-auto text-sm text-stone-700">
+                <ol className="mt-2 space-y-1 text-sm text-stone-700">
                   {data.works.map((work, index) => (
                     <li className="break-words" key={`${work.id}-${index}`}>
                       <span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}
@@ -1690,15 +1685,6 @@ export default function FinalPage() {
               ) : null}
             </section>
           )}
-          {canPrint && (
-            <div className="mt-4">
-              {coverIssue && <p role="alert" className="text-red-800">{coverIssue}</p>}
-              <button className="min-h-14 w-full break-words rounded-xl bg-emerald-900 px-5 py-4 text-lg font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50" type="button" onClick={openOrder} disabled={!submissionPageCountValid}>
-                注文内容を確認して進む
-              </button>
-              <p className="mt-2 text-xs text-stone-500">この段階では決済されません。仕上がりと価格を確認してから、お支払いに進みます。</p>
-            </div>
-          )}
           {works.some((work) => work.error) && (
             <div role="alert" className="print-errors mt-4 rounded-lg border border-red-200 bg-red-50 p-4 text-red-900">
               <p>作品の本文を読み込めませんでした。全作品を読み込むまで、注文へ進めません。</p>
@@ -1712,7 +1698,7 @@ export default function FinalPage() {
               </button>
             </div>
           )}
-          {canPrint && <p className="mt-5 rounded-lg bg-stone-50 p-3 text-sm text-stone-600">{process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" ? "本人限定テストでは印刷データをローカルの隔離先に保存し、運営画面から取得できます。発送は行いません。" : "書名や表紙を変えたいときは「表紙を確認・変更」から戻れます。"}</p>}
+          {canPrint && <p className="mt-4 text-center text-sm font-medium">この下で本文をお読みいただけます</p>}
           {canPrint && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && (
             <section className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3" aria-label="開発用の確認PDF">
               <button
@@ -1735,6 +1721,20 @@ export default function FinalPage() {
           )}
         </section>
 
+          {canPrint && (
+            <aside aria-label="ご注文" className="print-controls finish-actions rounded-t-xl bg-white p-3 shadow-lg lg:rounded-xl lg:p-5">
+              <div className="mb-4 hidden items-center gap-3 lg:flex">
+                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-16 shrink-0" />
+                <div className="min-w-0"><p className="line-clamp-3 break-words font-serif font-bold">{data.title}</p>
+                  <p className="mt-2 text-sm">{submissionPageCount}ページ · {data.works.length}作品</p></div>
+              </div>
+              {coverIssue && <p role="alert" className="text-red-800">{coverIssue}</p>}
+              <button className="min-h-14 w-full break-words rounded-xl bg-emerald-900 px-5 py-4 text-lg font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50" type="button" onClick={openOrder} disabled={!submissionPageCountValid}>
+                注文内容を確認する
+              </button>
+              <p className="mt-2 hidden text-xs text-stone-500 lg:block">次の画面で価格をご確認いただけます。</p>
+            </aside>
+          )}
         {bodyPages.map(
           (page, index) => (
             <div

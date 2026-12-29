@@ -246,3 +246,47 @@ body {
   text-overflow: ellipsis;
   min-height: 0;
 }
+
+@media screen {
+  .finish-actions {
+    position: fixed;
+    z-index: 30;
+    inset: auto 0 0;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .print-root[data-order-panel] {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom)) !important;
+  }
+  @media (min-width: 64rem) {
+    .print-root[data-order-panel] {
+      padding: 24px 352px 48px 24px !important;
+      max-width: 1220px;
+      width: 100%;
+      margin-inline: auto;
+    }
+    .finish-actions {
+      inset: 24px max(24px, 50% - 586px) auto auto;
+      width: 304px;
+      padding-bottom: 20px;
+      max-height: calc(100dvh - 48px);
+      overflow-y: auto;
+    }
+  }
+  @media (max-width: 460px) {
+    .print-root { padding-inline: 12px !important; overflow-x: clip; }
+    /* Scale the view only after measuring the original A6 page. */
+    html:not([data-amuhon-pdf-renderer]) .print-root[data-latin-spacing-validated="true"] .print-sheet {
+      transform: scale(.82);
+      margin-block: -13mm;
+    }
+  }
+  @media (max-width: 350px) {
+    html:not([data-amuhon-pdf-renderer]) .print-root[data-latin-spacing-validated="true"] .print-sheet {
+      transform: scale(.72);
+      margin-block: -20mm;
+    }
+  }
+}
+@media print {
+  .finish-actions { display: none !important; }
+}

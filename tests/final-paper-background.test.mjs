@@ -15,7 +15,7 @@ test("buyer page cannot export print assets; the internal renderer alone receive
 
   assert.match(css, /html\[data-amuhon-pdf-renderer="true"\] \.print-root\s*\{\s*display:\s*block/);
   assert.match(css, /html:not\(\[data-amuhon-pdf-renderer="true"\]\) \.print-root\s*\{\s*display:\s*none/);
-  assert.match(page, /印刷用データはブラウザーへ渡しません/);
+  assert.match(page, /process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && \([\s\S]{0,600}onClick=\{createLocalProofPdf\}/);
   assert.doesNotMatch(page, /window\.print\(|本文データを保存|表紙データを保存|開発者向け：/);
   assert.match(renderer, /if \(!root\) return false;[\s\S]*?root\.dataset\.amuhonPdfRenderer = "true";[\s\S]*?new MutationObserver/);
   assert.match(renderer, /markerInstalled: document\.documentElement\?\.dataset\.amuhonPdfRenderer === "true"/);

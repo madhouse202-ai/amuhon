@@ -159,9 +159,9 @@ test("local order UI generates and validates both assets without file selection"
     });
 
     await page.goto(`${APP_ORIGIN}/final`, { waitUntil: "domcontentloaded" });
-    await page.getByText(/実際の組版結果です/).waitFor({ timeout: 150_000 });
+    await page.getByText(/目次・出典・奥付を含みます/).waitFor({ timeout: 150_000 });
     await page.getByRole("region", { name: "完成した本の内容" }).getByText("80ページ", { exact: true }).waitFor({ timeout: 10_000 });
-    await page.getByRole("button", { name: "注文内容を確認して進む" }).click();
+    await page.getByRole("button", { name: "注文内容を確認する" }).click();
     await page.waitForURL("**/order");
     await page.getByLabel("氏名").fill("ローカル試験購入者");
     await page.getByLabel("郵便番号").fill("1000001");

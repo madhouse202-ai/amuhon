@@ -12,12 +12,15 @@ test("the final review presents composition and order action without buyer-facin
   assert.match(finalPage, /仕上がりページ数/);
   assert.match(finalPage, /収録作品（この順番）/);
   assert.match(finalPage, /表紙を確認・変更/);
-  assert.match(finalPage, /注文内容を確認して進む/);
+  assert.match(finalPage, /注文内容を確認する/);
   assert.match(finalPage, /<CoverFrontPreview/);
   assert.match(finalPage, /onClick=\{openOrder\}/);
   assert.doesNotMatch(finalPage, /window\.print\(|本のデータを手元で確認・用意する|本文データを保存|表紙データを保存|開発者向け：/);
   assert.doesNotMatch(finalPage, /印刷用データを保存（任意）/);
-  assert.match(finalPage, /仕上がりと価格を確認してから/);
+  assert.match(finalPage, /次の画面で価格/);
+  assert.doesNotMatch(finalPage, /欧文の実測|目標1em/);
+  assert.match(finalPage, /data-latin-spacing-max-gap-error-px/);
+  assert.equal(finalPage.match(/onClick=\{openOrder\}/g)?.length, 1);
 });
 
 test("order review returns to final and shows server-confirmed price without persisting customer fields", async () => {
@@ -62,7 +65,7 @@ test("the review and order steps remain usable on narrow screens", async () => {
     source("../app/order/page.tsx"),
   ]);
 
-  assert.match(finalPage, /w-full break-words rounded-xl[\s\S]*注文内容を確認して進む/);
+  assert.match(finalPage, /w-full break-words rounded-xl[\s\S]*注文内容を確認する/);
   assert.match(finalPage, /sm:grid-cols-\[minmax\(0,1fr\)_auto\]/);
   assert.match(orderPage, /grid grid-cols-4 gap-1\.5[\s\S]*sm:text-sm/);
   assert.match(orderPage, /min-h-12 w-full[\s\S]*sm:w-auto/);
