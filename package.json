@@ -45,6 +45,9 @@
     "test:local-order-auto": "node --experimental-strip-types --test tests/local-order-pdf-request.test.mjs tests/order-auto-generation.local.test.mjs"
   },
   "dependencies": {
+    "@fontsource/shippori-mincho": "6.0.1",
+    "@fontsource/zen-maru-gothic": "6.0.1",
+    "@fontsource/zen-old-mincho": "6.0.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
     "jszip": "^3.10.2",

@@ -1,3 +1,5 @@
+import "@fontsource/shippori-mincho/500.css";
+import "@fontsource/zen-maru-gothic/400.css";
 import Image from "next/image";
 import Link from "next/link";
 import styles from "./page.module.css";
