@@ -168,15 +168,16 @@ export default function CoverPage() {
                     onClick={() => updateDraft((current) => ({ ...current, coverStyle: "classic" }))}>
                     基本デザイン
                   </button>
-                  <button type="button" aria-pressed={coverStyle === "free"}
-                    onClick={() => updateDraft((current) => ({ ...current, coverStyle: "free" }))}>
-                    自由デザイン
-                  </button>
                   <button type="button" aria-pressed={coverStyle === "botanical"}
                     onClick={() => updateDraft((current) => ({ ...current, coverStyle: "botanical" }))}>
                     植物版画
                   </button>
                 </div>
+                {coverStyle === "free" && (
+                  <p className="mt-2" role="status">
+                    保存済みの「自由デザイン」を復元しました。このまま使えます。別のスタイルに変更すると、自由デザインは再選択できません。
+                  </p>
+                )}
               </fieldset>
               <fieldset disabled={!bookData} className={styles.colors}>
                 <legend>表紙カラー</legend>
