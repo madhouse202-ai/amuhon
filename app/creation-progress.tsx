@@ -5,7 +5,7 @@ import Link from "next/link";
 const STEPS = [
   { label: "作品を選ぶ", href: "/create" },
   { label: "表紙を作る", href: "/cover" },
-  { label: "完成を確認", href: "/final" },
+  { label: "仕上がりを確認", href: "/final" },
 ] as const;
 
 export function CreationProgress({

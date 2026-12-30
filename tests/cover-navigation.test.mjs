@@ -23,8 +23,23 @@ test("cover confirmation persists the normalized draft before navigating without
   assert.doesNotMatch(handleSave, /alert\(/);
 
   // The final screen re-reads the synchronously persisted draft after navigation.
-  assert.match(finalPage, /const book = loadBookData\(\)/);
-  assert.match(book, /export function loadBookData\(\): BookData[\s\S]*?localStorage\.getItem\(STORAGE_KEY\)/);
+  assert.match(finalPage, /try \{\s*book = loadBookData\(\);\s*\} catch \{[\s\S]*?return;\s*\}\s*setData\(book\);/);
+  assert.match(book, /export function loadBookData\(\): BookData \{\s*const result = readBookDraft\(\);/);
+  const {loadBookData,defaultBookData}=await import("../lib/book.ts");
+  const old=Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  let saved=JSON.stringify({...defaultBookData,title:"保存した題名",coverStyle:"free"});
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{
+    getItem(key){assert.equal(key,"amuhon-book"); return saved;}
+  }});
+  try {
+    assert.equal(loadBookData().title,"保存した題名");
+    assert.equal(loadBookData().coverStyle,"free");
+    saved="{";
+    assert.throws(()=>loadBookData(),/book_draft_corrupt/);
+  } finally {
+    if(old) Object.defineProperty(globalThis,"localStorage",old);
+    else delete globalThis.localStorage;
+  }
 });
 
 test("returning to work selection keeps the same save-before-navigation contract", async () => {

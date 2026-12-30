@@ -1,5 +1,10 @@
 "use client";
 
+import "@fontsource/shippori-mincho/500.css";
+import "@fontsource/zen-maru-gothic/400.css";
+import { PurchasePanel } from "./purchase-panel";
+import styles from "../purchase.module.css";
+import Link from "next/link";
 import { createRoot } from "react-dom/client";
 import { checkCoverLettering } from "@/lib/cover-renderer";
 import { flushSync } from "react-dom";
@@ -1218,6 +1223,15 @@ export default function FinalPage() {
     router.push("/cover");
   };
 
+  function previewRecord() {
+    if (!data) throw Error();
+    return JSON.stringify({
+      bodyPdfPageCount: submissionPageCount,
+      sourceHashes: works.map(work => work.sourceSha256),
+      coverKey: JSON.stringify([data.coverStyle, data.coverColor]),
+      worksKey: bookLayoutKey(data),
+    });
+  }
   const [coverIssue,setCoverIssue]=useState("");
   const openOrder = () => {
     if (!canPrint || !data || !submissionPageCountValid) return;
@@ -1227,12 +1241,7 @@ export default function FinalPage() {
       setCoverIssue(error instanceof Error ? error.message : "表紙の文字を確認できません。");
       return;
     }
-    sessionStorage.setItem(COVER_PAGE_COUNT_SESSION_KEY, JSON.stringify({
-      bodyPdfPageCount: submissionPageCount,
-      sourceHashes: works.map(work => work.sourceSha256),
-      coverKey: JSON.stringify([data.coverStyle, data.coverColor]),
-      worksKey: bookLayoutKey(data),
-    }));
+    sessionStorage.setItem(COVER_PAGE_COUNT_SESSION_KEY,previewRecord());
     if (process.env.NODE_ENV === "development") {
       try {
         sessionStorage.setItem(FINAL_PRELOADED_WORKS_SESSION_KEY, JSON.stringify(
@@ -1606,9 +1615,10 @@ export default function FinalPage() {
   ======================================================= */
 
   return (
-    <>
+    <div className={styles.shell}>
+      <header className={`print-controls ${styles.header}`}><Link href="/">編む本</Link></header>
       <main
-        className="print-root"
+        className={`print-root ${styles.root}`}
         data-order-panel={canPrint ? "ready" : undefined}
         data-final-layout-ready={canPrint && latinSpacingReady ? "true" : "false"}
         data-latin-measurement-ready="true"
@@ -1623,7 +1633,6 @@ export default function FinalPage() {
         data-submission-page-count={submissionPageCount}
         style={{
           minHeight: "100vh",
-          background: "#ddd",
           padding: "24px",
           boxSizing:
             "border-box",
@@ -1634,11 +1643,10 @@ export default function FinalPage() {
           gap: "16px",
         }}
       >
-        <section className="print-controls mb-6 w-full max-w-3xl rounded-xl bg-white p-4 text-stone-800 shadow sm:p-6" aria-label="本の完成確認と操作">
+        <section className={`print-controls ${styles.summary}`} aria-label="本の完成確認と操作">
           <CreationProgress currentStep={3} />
-          <h1 className="text-2xl font-bold">本の完成を確認</h1>
+          <h1>あなたの一冊</h1>
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
-          <p className="mt-4 rounded-lg bg-stone-50 p-3 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
           {hasTextCompositionIssue && <section className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert" aria-label="本文の印刷前確認">
             <p>本文に未解決の外字または列幅を超える欧文があるため、注文と印刷を停止しました。作品と該当箇所を確認してください。</p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
@@ -1649,43 +1657,28 @@ export default function FinalPage() {
           </section>}
           {hasLatinSpacingIssue && <p className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert">本文の文字間隔を確認できませんでした。仕上がりを確認できるまで、ご注文を停止しています。</p>}
           {canPrint && (
-            <section className="mt-4 rounded-xl bg-stone-50 p-4" aria-label="完成した本の内容">
-              <div className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <div className="min-w-0">
-                  <h2 className="break-words text-xl font-bold">{data.title}</h2>
-                  <p className="mt-1 break-words text-sm text-stone-600">編者：{data.editor}</p>
-                  <div className="mt-4 rounded-lg bg-white p-3 text-sm">
-                    <p className="text-stone-500">仕上がりページ数</p>
-                    <p className="mt-1 text-lg font-bold">{submissionPageCount}ページ</p>
-                    <p className="mt-1 text-xs leading-5 text-stone-500">目次・出典・奥付を含みます。</p>
-                  </div>
-                </div>
-                  <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white p-3 sm:w-60">
-                  <CoverFrontPreview
-                    title={data.title}
-                    editor={data.editor}
-                    coverStyle={data.coverStyle}
-                    coverColor={data.coverColor}
-                    pageCount={submissionPageCount}
-                    className="w-16 shrink-0 sm:w-[5.5rem]"
-                  />
-                  <div className="min-w-0">
-                    <h3 className="font-semibold">表紙</h3>
-                    <p className="mt-1 break-words text-sm text-stone-600">
-                      {data.coverStyle === "classic" ? "基本デザイン" : data.coverStyle === "botanical" ? "植物版画" : "自由デザイン"}・{coverSummaryPalette.label}
-                    </p>
-                    <button className="mt-2 min-h-11 break-words text-left text-sm font-medium text-emerald-900 underline underline-offset-4" type="button" onClick={openSpreadCover} disabled={!submissionPageCountValid}>
-                      表紙を確認・変更
-                    </button>
+            <section className={styles.book} aria-label="完成した本の内容">
+              <div className={styles.feature}>
+                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-full" />
+                <div>
+                  <h2>{data.title}</h2>
+                  <p className="mt-3">編者　{data.editor}</p>
+                  <p className="mt-6 text-sm">表紙　{data.coverStyle === "classic" ? "基本デザイン" : data.coverStyle === "botanical" ? "植物版画" : "自由デザイン"}・{coverSummaryPalette.label}</p>
+                  <p className="mt-2 text-sm">仕上がりには目次・出典・奥付を含みます。</p>
+                  <div className="mt-4 flex flex-wrap gap-x-5 text-sm">
+                    <Link href="/create">作品を選び直す</Link>
+                    <button type="button" onClick={openSpreadCover} disabled={!submissionPageCountValid}>表紙を確認・変更</button>
                   </div>
                 </div>
               </div>
-              <div className="mt-4 border-t border-stone-200 pt-3">
-                <h3 className="font-semibold">収録作品（この順番）</h3>
-                <ol className="mt-2 space-y-1 text-sm text-stone-700">
+              <div className="mt-8 border-t border-[#d8c9b3]">
+                <h3>収録作品</h3>
+                <ol className={styles.contents}>
                   {data.works.map((work, index) => (
-                    <li className="break-words" key={`${work.id}-${index}`}>
-                      <span className="mr-1 text-stone-500">{index + 1}.</span>{work.title} — {formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}
+                    <li key={work.id}>
+                      <span className="text-sm text-stone-500">{String(index+1).padStart(2,"0")}</span>
+                      <strong>{work.title}</strong>
+                      <small>{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</small>
                     </li>
                   ))}
                 </ol>
@@ -1693,8 +1686,8 @@ export default function FinalPage() {
               {data.editorNotes ? (
                 <section className="mt-4 border-t border-stone-200 pt-3" aria-labelledby="final-editor-notes-heading">
                   <h3 id="final-editor-notes-heading" className="font-semibold">編者のことば（印刷内容）</h3>
-                  {data.editorNotes.introduction ? <div className="mt-2"><p className="font-medium">はじめに · {finishedLayout.introductionPages.length}ページ</p><p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm">{data.editorNotes.introduction}</p></div> : null}
-                  {data.editorNotes.closing ? <div className="mt-3"><p className="font-medium">{data.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"} · {finishedLayout.closingPages.length}ページ</p><p className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-white p-3 text-sm">{data.editorNotes.closing.text}</p></div> : null}
+                  {data.editorNotes.introduction ? <div className="mt-2"><p className="font-medium">はじめに · {finishedLayout.introductionPages.length}ページ</p><p className="mt-3 mb-6 whitespace-pre-wrap break-words leading-8">{data.editorNotes.introduction}</p></div> : null}
+                  {data.editorNotes.closing ? <div className="mt-3"><p className="font-medium">{data.editorNotes.closing.kind === "ending" ? "おわりに" : "あとがき"} · {finishedLayout.closingPages.length}ページ</p><p className="mt-3 mb-6 whitespace-pre-wrap break-words leading-8">{data.editorNotes.closing.text}</p></div> : null}
                 </section>
               ) : null}
             </section>
@@ -1712,6 +1705,7 @@ export default function FinalPage() {
               </button>
             </div>
           )}
+          <p className="mt-4 border-t border-[#d8c9b3] pt-4 text-sm leading-6 text-stone-700">編む本では、青空文庫の収録本文に準拠し、旧字体・歴史的仮名遣い・当時の表現を原則として保持しています。ただし、製本にあたり、組版や外字の表記を調整する場合があります。</p>
           {canPrint && <p className="mt-4 text-center text-sm font-medium">この下で本文をお読みいただけます</p>}
           {canPrint && process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && (
             <section className="mt-4 rounded-lg border border-stone-200 bg-stone-50 p-3" aria-label="開発用の確認PDF">
@@ -1736,7 +1730,12 @@ export default function FinalPage() {
         </section>
 
           {canPrint && (
-            <aside aria-label="ご注文" className="print-controls finish-actions rounded-t-xl bg-white p-3 shadow-lg lg:rounded-xl lg:p-5">
+            <aside aria-label="ご注文" className={`print-controls finish-actions ${styles.actions}`}>
+              {process.env.NEXT_PUBLIC_AMUHON_PREPRINT === "1" && process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE !== "true" ? (
+                submissionPageCountValid && !isIsolatedPdfRenderer()
+                  ? <PurchasePanel key={previewRecord()} book={data} pages={submissionPageCount} preview={previewRecord()} />
+                  : <p>仕上がりページ数をご確認ください。</p>
+              ) : <>
               <div className="mb-4 hidden items-center gap-3 lg:flex">
                 <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-16 shrink-0" />
                 <div className="min-w-0"><p className="line-clamp-3 break-words font-serif font-bold">{data.title}</p>
@@ -1744,9 +1743,10 @@ export default function FinalPage() {
               </div>
               {coverIssue && <p role="alert" className="text-red-800">{coverIssue}</p>}
               <button className="min-h-14 w-full break-words rounded-xl bg-emerald-900 px-5 py-4 text-lg font-bold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50" type="button" onClick={openOrder} disabled={!submissionPageCountValid}>
-                注文内容を確認する
+                お届け先の入力へ
               </button>
-              <p className="mt-2 hidden text-xs text-stone-500 lg:block">次の画面で価格をご確認いただけます。</p>
+              <p className="mt-2 hidden text-xs text-stone-500 lg:block">開発用の旧経路では、配送先の入力後に価格を確認します。</p>
+              </>}
             </aside>
           )}
         {bodyPages.map(
@@ -1764,6 +1764,6 @@ export default function FinalPage() {
           ),
         )}
       </main>
-    </>
+    </div>
   );
 }

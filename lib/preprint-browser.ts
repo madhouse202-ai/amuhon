@@ -69,9 +69,18 @@ export async function checkCurrentEdition(id:string) {
   const status = await preprintStatus(id);
   if (localStorage.getItem(LAST) !== id || status.digest !== digest ||
       !status.canCheckout || !status.filesVerified || !status.deliveryConfirmed) throw Error(changed);
+  return status;
 }
 
-export async function startOrResume(book: BookData) {
+export class ReplacementRequired extends Error {
+  readonly orderId: string;
+  constructor(orderId: string) {
+    super("前の未決済の本があります。今回の内容で進むと、前の注文を取り消して再確認します。");
+    this.orderId = orderId;
+  }
+}
+
+export async function startOrResume(book: BookData, replaceOrderId?: string | null) {
   const {selection,digest,restored} = await currentEdition(book);
   function remember(id:string) {
     localStorage.setItem(PREVIEW,JSON.stringify({id,digest,sourceHashes:selection.sourceHashes,
@@ -92,6 +101,7 @@ export async function startOrResume(book: BookData) {
         ((status.status==="paid" || status.resumeState==="paid") && status.previouslyPaid!==true))
         throw Error("前の注文を確認中です。再決済せず注文状況をご確認ください。");
       else if (status.status !== "paid") {
+        if (replaceOrderId !== undefined && replaceOrderId !== last) throw new ReplacementRequired(last);
         // Persist the preview before either response can be lost. Only the DB proves retirement.
         remember(last);
         const closed = await preprintAction(last,"retire",{digest});

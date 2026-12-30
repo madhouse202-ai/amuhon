@@ -19,10 +19,13 @@ test("buyer screens do not expose print downloads and production checkout remain
   assert.match(finalPage, /process\.env\.NODE_ENV === "development" && process\.env\.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true"/);
   assert.match(finalPage, /\/api\/dev\/final-preview-pdf/);
   assert.match(coverPage, /rendererInternalMode && <button/);
-  assert.doesNotMatch(orderPage.slice(orderPage.indexOf("if (!AUTO_FILE_GENERATION_ENABLED)"), orderPage.indexOf("function updateCustomer")), /type="file"/);
+  const closed = orderPage.indexOf("if (!AUTO_FILE_GENERATION_ENABLED && !SERVER_PREPRINT)");
+  const end = orderPage.indexOf("function updateCustomer",closed);
+  assert.ok(closed >= 0 && end > closed);
+  assert.doesNotMatch(orderPage.slice(closed,end), /type="file"/);
   assert.equal(isLegacyBuyerAssetFlowEnabled({ NODE_ENV: "production" }), false);
   assert.equal(isLegacyBuyerAssetFlowEnabled({ NODE_ENV: "development" }), true);
-  assert.match(orderRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\) && !preprintEnabled\(\)\)[\s\S]{0,80}return errorResponse/);
+  assert.match(orderRoute, /if \(!paymentOperationEnabled\("order"\) \|\| \(!isLegacyBuyerAssetFlowEnabled\(\) && !preprintEnabled\(\)\)\)[\s\S]{0,80}return errorResponse/);
   assert.match(checkoutRoute, /if \(!isLegacyBuyerAssetFlowEnabled\(\) && !preprintEnabled\(\)\) return fail/);
 });
 

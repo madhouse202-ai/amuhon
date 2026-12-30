@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { verifiedQuote } from "../lib/purchase-quote.ts";
 import { bookLayoutKey, defaultBookData } from "../lib/book.ts";
 import { startOrResume, currentEdition, checkCurrentEdition } from "../lib/preprint-browser.ts";
 import { POST } from "../app/api/orders/[id]/preprint/route.ts";
@@ -83,12 +84,35 @@ test("recover lost response, reload same edition, retire only on change",async t
   assert.equal(retired,0);
   assert.equal(attempts.length,2);
   paidState=undefined;
-  assert.notEqual((await startOrResume(book)).id,id);
+  // Viewing the edited book is not consent to retire the prior order.
+  await assert.rejects(startOrResume(book,null),{orderId:id});
+  await assert.rejects(startOrResume(book,randomUUID()),{orderId:id});
+  assert.equal(retired,0);
+  assert.notEqual((await startOrResume(book,id)).id,id);
   assert.equal(retired,1);
   paidState={status:"paid",resumeState:"paid",previouslyPaid:true};
   await startOrResume(book);
   assert.equal(retired,1);
   assert.equal(attempts.at(-1).previousOrderId,undefined);
+});
+
+test("real status handler quotes the verified draft before delivery without enabling payment",async t=>{
+  config(t);
+  const digest="d".repeat(64);
+  t.mock.method(globalThis,"fetch",async url=>{
+    if(url.endsWith("/amuhon_preprint_status"))return Response.json({state:"ready",digest,deliveryConfirmed:false});
+    if(url.endsWith("/get_amuhon_order_checkout_status"))return Response.json({
+      orderId:id,status:"draft",checkoutState:"not_started",filesVerified:true,priceConsistent:true,
+      currency:"JPY",pricingVersion:"20261213-v1",pageCount:52,quotedAmountYen:1980,canCheckout:false,
+    });
+    if(url.endsWith("/amuhon_order_receipt"))return Response.json({review:false});
+    throw Error("unexpected RPC");
+  });
+  const response=await resumeStatus(request("status",true),{params:Promise.resolve({id})});
+  assert.equal(response.status,200);
+  const state=await response.json();
+  assert.equal(state.canCheckout,false);
+  assert.equal(verifiedQuote({id,digest,pages:52},state).amount,1980);
 });
 
 test("resume status authenticates owner, reconciles older payments and never offers a second payment",async t=>{
