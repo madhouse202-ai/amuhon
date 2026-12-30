@@ -1,5 +1,9 @@
 "use client";
 
+import "@fontsource/shippori-mincho/500.css";
+import "@fontsource/zen-maru-gothic/400.css";
+import bookshop from "../create/bookshelf.module.css";
+import styles from "./cover.module.css";
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -115,317 +119,113 @@ export default function CoverPage() {
   }
 
   return (
-    <main
-      style={{
-        maxWidth: "900px",
-        margin: "0 auto",
-        padding: "24px 16px 48px",
-      }}
-    >
-      <CreationProgress
-        currentStep={2}
-        allowCompletedNavigation={saveState === "idle" || saveState === "saved"}
-      />
-      <div style={{ marginBottom: "16px" }}>
-        <DraftSaveStatus loadState={loadState} saveState={saveState} onRetry={() => flushDraft()} />
-      </div>
-      <button
-        type="button"
-        onClick={returnToWorkSelection}
-        disabled={!bookData}
-        className="mb-5 rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700 disabled:opacity-50"
-      >
-        作品を選び直す
-      </button>
-      <h1
-        style={{
-          fontSize: "32px",
-          fontWeight: "bold",
-          marginBottom: "24px",
-        }}
-      >
-        表紙を作る
-      </h1>
-
-      {/* 本のタイトル */}
-      <section style={{ marginBottom: "24px" }}>
-        <h2
-          style={{
-            fontSize: "20px",
-            fontWeight: "bold",
-            marginBottom: "12px",
-          }}
-        >
-          本のタイトル
-        </h2>
-
-        <input
-          type="text"
-          value={title}
-          onChange={(e) => updateDraft((current) => ({ ...current, title: e.target.value }))}
-          disabled={!bookData}
-          placeholder="わたしの本"
-          style={{
-            width: "100%",
-            maxWidth: "500px",
-            padding: "12px",
-            fontSize: "16px",
-            border: "1px solid #ccc",
-            borderRadius: "6px",
-            boxSizing: "border-box",
-          }}
-        />
-      </section>
-
-      {/* 編者 */}
-      <section style={{ marginBottom: "24px" }}>
-        <h2
-          style={{
-            fontSize: "20px",
-            fontWeight: "bold",
-            marginBottom: "12px",
-          }}
-        >
-          編者
-        </h2>
-
-        <input
-          type="text"
-          value={editor}
-          onChange={(e) => updateDraft((current) => ({ ...current, editor: e.target.value }))}
-          disabled={!bookData}
-          placeholder="編者"
-          style={{
-            width: "100%",
-            maxWidth: "500px",
-            padding: "12px",
-            fontSize: "16px",
-            border: "1px solid #ccc",
-            borderRadius: "6px",
-            boxSizing: "border-box",
-          }}
-        />
-      </section>
-
-      {/* 表紙スタイル */}
-      <section style={{ marginBottom: "24px" }}>
-        <h2
-          style={{
-            fontSize: "20px",
-            fontWeight: "bold",
-            marginBottom: "12px",
-          }}
-        >
-          表紙スタイル
-        </h2>
-
-        <div
-          style={{
-            display: "flex",
-            gap: "12px",
-            flexWrap: "wrap",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverStyle: "classic" }))}
-            disabled={!bookData}
-            style={{
-              padding: "12px 20px",
-              borderRadius: "6px",
-              border:
-                coverStyle === "classic"
-                  ? "2px solid #111"
-                  : "1px solid #ccc",
-              background:
-                coverStyle === "classic"
-                  ? "#f0f0f0"
-                  : "#fff",
-              cursor: "pointer",
-            }}
-          >
-            基本デザイン
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverStyle: "free" }))}
-            disabled={!bookData}
-            style={{
-              padding: "12px 20px",
-              borderRadius: "6px",
-              border:
-                coverStyle === "free"
-                  ? "2px solid #111"
-                  : "1px solid #ccc",
-              background:
-                coverStyle === "free"
-                  ? "#f0f0f0"
-                  : "#fff",
-              cursor: "pointer",
-            }}
-          >
-            自由デザイン
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverStyle: "botanical" }))}
-            disabled={!bookData}
-            aria-pressed={coverStyle === "botanical"}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "10px",
-              minHeight: "44px", padding: "8px 16px",
-              borderRadius: "6px",
-              border: coverStyle === "botanical" ? "2px solid #111" : "1px solid #ccc",
-              background: coverStyle === "botanical" ? "#f0f0f0" : "#fff",
-              cursor: "pointer",
-            }}
-          >
-            <Image
-              src="/covers/botanical-letterpress.png"
-              alt=""
-              width={74}
-              height={52}
-              unoptimized
-              style={{ width: "74px", height: "52px", objectFit: "cover", borderRadius: "3px" }}
-            />
-            植物版画
-          </button>
+    <main className={bookshop.page}>
+      <header className={bookshop.header}>
+        <div>
+          <h1><span aria-hidden="true">📚</span>編む本<small aria-hidden="true">amuhon</small></h1>
+          <DraftSaveStatus loadState={loadState} saveState={saveState} onRetry={() => flushDraft()} />
         </div>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-stone-600">
-          植物と鳥の枠に書名・編者名を重ねます。赤・青・緑は版画のインク色です。飾り枠は断裁線から3mm内側に配置します。原画は各面約191dpiで、印刷用PNGは350dpiの寸法で出力します（拡大によって原画の細部が増えることはありません）。
-        </p>
-      </section>
+      </header>
+      <div className={`${bookshop.workspace} ${styles.workspace}`}>
+        <CreationProgress
+          currentStep={2}
+          allowCompletedNavigation={saveState === "idle" || saveState === "saved"}
+        />
+        <div className={styles.desk}>
+          <section className={styles.settings} aria-labelledby="cover-heading">
+            <div className={styles.heading}>
+              <h2 id="cover-heading">表紙を作る</h2>
+              <button type="button" onClick={returnToWorkSelection} disabled={!bookData}>
+                作品を選び直す
+              </button>
+            </div>
+            <p>本のタイトル、編者、表紙のスタイルを設定します。</p>
+            <div className={styles.panel}>
+              <label>
+                本のタイトル
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => updateDraft((current) => ({ ...current, title: e.target.value }))}
+                  disabled={!bookData}
+                  placeholder="わたしの本"
+                />
+              </label>
+              <label>
+                編者
+                <input
+                  type="text"
+                  value={editor}
+                  onChange={(e) => updateDraft((current) => ({ ...current, editor: e.target.value }))}
+                  disabled={!bookData}
+                  placeholder="編者"
+                />
+              </label>
+              <fieldset disabled={!bookData} className={styles.design}>
+                <legend>表紙スタイル</legend>
+                <div>
+                  <button type="button" aria-pressed={coverStyle === "classic"}
+                    onClick={() => updateDraft((current) => ({ ...current, coverStyle: "classic" }))}>
+                    基本デザイン
+                  </button>
+                  <button type="button" aria-pressed={coverStyle === "free"}
+                    onClick={() => updateDraft((current) => ({ ...current, coverStyle: "free" }))}>
+                    自由デザイン
+                  </button>
+                  <button type="button" aria-pressed={coverStyle === "botanical"}
+                    onClick={() => updateDraft((current) => ({ ...current, coverStyle: "botanical" }))}>
+                    植物版画
+                  </button>
+                </div>
+              </fieldset>
+              <fieldset disabled={!bookData} className={styles.colors}>
+                <legend>表紙カラー</legend>
+                <div>
+                  {([["red", "赤"], ["blue", "青"], ["green", "緑"]] as const).map(([color, name]) => (
+                    <button key={color} type="button" data-color={color} aria-pressed={coverColor === color}
+                      onClick={() => updateDraft((current) => ({ ...current, coverColor: color }))}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <details>
+                <summary>植物版画の仕上がりについて</summary>
+                <Image src="/covers/botanical-letterpress.png" alt="植物版画の原画" width={148} height={104} unoptimized />
+                <p>植物と鳥の枠に書名・編者名を重ねます。赤・青・緑は版画のインク色です。飾り枠は断裁線から3mm内側に配置します。原画は各面約191dpiで、印刷用PNGは350dpiの寸法で出力します（拡大によって原画の細部が増えることはありません）。</p>
+              </details>
+            </div>
+          </section>
 
-      {/* 表紙カラー */}
-      <section style={{ marginBottom: "32px" }}>
-        <h2
-          style={{
-            fontSize: "20px",
-            fontWeight: "bold",
-            marginBottom: "12px",
-          }}
-        >
-          表紙カラー
-        </h2>
-
-        <div
-          style={{
-            display: "flex",
-            gap: "12px",
-            flexWrap: "wrap",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverColor: "red" }))}
-            disabled={!bookData}
-            style={{
-              padding: "12px 20px",
-              borderRadius: "6px",
-              border:
-                coverColor === "red"
-                  ? "2px solid #111"
-                  : "1px solid #ccc",
-              background: "#d9534f",
-              color: "#fff",
-              cursor: "pointer",
-            }}
-          >
-            赤
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverColor: "blue" }))}
-            disabled={!bookData}
-            style={{
-              padding: "12px 20px",
-              borderRadius: "6px",
-              border:
-                coverColor === "blue"
-                  ? "2px solid #111"
-                  : "1px solid #ccc",
-              background: "#4285c5",
-              color: "#fff",
-              cursor: "pointer",
-            }}
-          >
-            青
-          </button>
-
-          <button
-            type="button"
-            onClick={() => updateDraft((current) => ({ ...current, coverColor: "green" }))}
-            disabled={!bookData}
-            style={{
-              padding: "12px 20px",
-              borderRadius: "6px",
-              border:
-                coverColor === "green"
-                  ? "2px solid #111"
-                  : "1px solid #ccc",
-              background: "#4f8a5b",
-              color: "#fff",
-              cursor: "pointer",
-            }}
-          >
-            緑
-          </button>
+          <section className={styles.preview} aria-labelledby="cover-preview-heading">
+            <div className={styles.heading}>
+              <h2 id="cover-preview-heading">表紙プレビュー</h2>
+              <p>表表紙・背表紙・裏表紙の仕上がりを確認できます。</p>
+            </div>
+            <div className={styles.spread}>
+              {spreadReady ? (
+                <CoverSpreadPreview
+                  title={title}
+                  editor={editor}
+                  coverStyle={coverStyle}
+                  coverColor={coverColor}
+                  pageCount={previewBodyPageCount}
+                />
+              ) : (
+                <p role="status">表紙プレビューを準備しています…</p>
+              )}
+            </div>
+            {spreadReady && <p>
+              {confirmedBodyPageCount === null
+                ? `背幅はプレビュー用の仮設定（${PREVIEW_ONLY_BODY_PAGE_COUNT}ページ）です。完成時に確定します。`
+                : "背幅は完成した本のページ数に基づいています。"}
+            </p>}
+            <button type="button" className={styles.confirm} onClick={handleSave} disabled={!bookData}>
+              この表紙で決定
+            </button>
+            {rendererInternalMode && <button type="button" onClick={downloadRendererCover} disabled={!spreadReady || coverExporting} className="mt-4 rounded bg-stone-800 px-4 py-2 text-white disabled:opacity-50">{coverExporting ? "レンダリング中…" : "見開きカバーPNGをダウンロード"}</button>}
+          </section>
         </div>
-      </section>
-
-      <section className="mb-10 rounded-2xl bg-stone-100 p-5 sm:p-8" aria-labelledby="cover-preview-heading">
-        <h2 id="cover-preview-heading" className="text-xl font-bold">表紙プレビュー</h2>
-        <p className="mt-2 text-sm leading-6 text-stone-600">表表紙・背表紙・裏表紙の仕上がりを確認できます。画面用の軽い画像で表示しています。</p>
-        {spreadReady ? (
-          <CoverSpreadPreview
-            title={title}
-            editor={editor}
-            coverStyle={coverStyle}
-            coverColor={coverColor}
-            pageCount={previewBodyPageCount}
-          />
-        ) : (
-          <p role="status" className="mt-5 rounded-xl bg-white p-5 text-center text-sm text-amber-900">
-            表紙プレビューを準備しています…
-          </p>
-        )}
-        {spreadReady && <p className="mt-3 text-center text-sm text-stone-600">
-          {confirmedBodyPageCount === null
-            ? `背幅はプレビュー用の仮設定（${PREVIEW_ONLY_BODY_PAGE_COUNT}ページ）です。完成時に確定します。`
-            : "背幅は完成した本のページ数に基づいています。"}
-        </p>}
-        {rendererInternalMode && <button type="button" onClick={downloadRendererCover} disabled={!spreadReady || coverExporting} className="mt-4 rounded bg-stone-800 px-4 py-2 text-white disabled:opacity-50">{coverExporting ? "レンダリング中…" : "見開きカバーPNGをダウンロード"}</button>}
-      </section>
-
-      {/* 決定ボタン */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-        }}
-      >
-        <button
-          type="button"
-          onClick={handleSave}
-          disabled={!bookData}
-          style={{
-            padding: "15px 40px",
-            fontSize: "18px",
-            fontWeight: "bold",
-            color: "#fff",
-            background: "#111",
-            border: "none",
-            borderRadius: "8px",
-            cursor: "pointer",
-          }}
-        >
-          この表紙で決定
-        </button>
       </div>
     </main>
   );
