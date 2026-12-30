@@ -80,7 +80,7 @@ export default function Home() {
 
       <section id="shelf" className={styles.shelf}>
         <h2>作品を探す</h2>
-        <p>文豪の短編から、あなたの一冊にふさわしい作品を見つけましょう。</p>
+        <p>名作の中から、あなたの一冊にふさわしい作品を見つけましょう。</p>
         <Link className={styles.action} href="/create">本棚を見る</Link>
       </section>
       <footer>© 2026 編む本</footer>
