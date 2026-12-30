@@ -1,4 +1,7 @@
 "use client";
+import "@fontsource/shippori-mincho/500.css";
+import "@fontsource/zen-maru-gothic/400.css";
+import "@fontsource/zen-old-mincho/500.css";
 import styles from "./bookshelf.module.css";
 import { canSelectEdition, editionBlockReason } from "../../lib/edition-readiness";
 
@@ -165,14 +168,15 @@ function KanaIndex({
 }) {
   const available = new Set(availableLetters);
   return (
-    <nav aria-label={label} className="mb-4 rounded-xl border border-stone-200 bg-white p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium text-stone-700">読みの頭文字から探す</p>
-        <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={`min-h-11 rounded-lg px-3 text-sm ${value === null ? "bg-stone-800 text-white" : "border border-stone-300 bg-white"}`}>すべて</button>
+    <nav aria-label={label} className={styles.index}>
+      <div className={styles.indexHeading}>
+        <h3>{label.startsWith("作家") ? "作家" : "作品"}を探す</h3>
+        <p>読みの頭文字から探す</p>
       </div>
-      <div className="space-y-1">
+      <div className={styles.letters}>
+        <button type="button" aria-pressed={value === null} onClick={() => onChange(null)}>すべて</button>
         {GOJUON_ROWS.map((row) => (
-          <div key={row[0]} role="group" aria-label={`${row[0]}行`} className="grid grid-cols-5 gap-1">
+          <div key={row[0]} role="group" aria-label={`${row[0]}行`} className={styles.kanaRow}>
             {row.map((letter) => (
               <button
                 key={letter}
@@ -181,7 +185,6 @@ function KanaIndex({
                 aria-label={`${letter}から始まる${label.replace("の五十音索引", "")}`}
                 aria-pressed={value === letter}
                 onClick={() => onChange(letter)}
-                className={`min-h-11 min-w-8 rounded-md text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-amber-700 ${value === letter ? "bg-amber-900 text-white" : "bg-stone-100 text-stone-800 enabled:hover:bg-amber-100"} disabled:cursor-not-allowed disabled:bg-stone-50 disabled:text-stone-300`}
               >{letter}</button>
             ))}
             {Array.from({ length: 5 - row.length }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
@@ -378,7 +381,7 @@ function SelectedBookPanel({
             return (
               <li key={work.id} className="flex items-center justify-between gap-2 py-2">
                 <div className="min-w-0 [overflow-wrap:anywhere]">
-                  <p className="break-words text-sm font-medium"><span className="mr-1 text-stone-500">{index + 1}.</span>{work.title}</p>
+                  <p className={styles.entry}><span>{index + 1}.</span>{work.title}</p>
                   <p className="mt-1 break-words text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
                   <p className="mt-1 text-xs text-stone-600">
                     {estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
@@ -430,14 +433,14 @@ function WorkChoiceCard({
   const cardUrl = safeAozoraUrl(work.cardUrl);
 
   return (
-    <article className="flex min-w-0 flex-col justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm sm:flex-row sm:items-center">
+    <article className={styles.work}>
       <div className="min-w-0">
         <h3 className="break-words text-xl font-bold">{work.title}</h3>
         <p className="mt-1 text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
         <p className="mt-1 text-xs text-stone-500">青空文庫の文字遣い種別：{work.textStyle ?? "不明"}</p>
         <button type="button" onClick={(event) => onDetails(work, event.currentTarget)} className="mt-2 min-h-11 text-left text-sm font-medium underline underline-offset-4">作品の詳細を見る</button>
         {cardUrl && (
-          <a className="mt-2 inline-flex min-h-11 items-center text-sm underline underline-offset-4" href={cardUrl} target="_blank" rel="noopener noreferrer">
+          <a className="ml-3 mt-2 inline-flex min-h-11 items-center text-sm underline underline-offset-4" href={cardUrl} target="_blank" rel="noopener noreferrer">
             青空文庫の作品情報を見る
           </a>
         )}
@@ -453,9 +456,7 @@ function WorkChoiceCard({
         onClick={() => onAdd(work)}
         disabled={selected || disabled || !canSelectEdition(work, estimate.status)}
         aria-pressed={selected}
-        className={`min-h-11 shrink-0 rounded-xl px-5 py-3 font-medium transition ${selected
-          ? "bg-stone-200 text-stone-500"
-          : "bg-stone-800 text-white hover:bg-stone-700 disabled:opacity-50"}`}
+        className={styles.primary}
       >
         {selected ? "追加済み" : "＋ 本に加える"}
       </button>
@@ -968,8 +969,8 @@ export default function CreatePage() {
                                   title={fullTitle}
                                   onMouseEnter={()=>setCaption(fullTitle)} onMouseLeave={()=>setCaption("")}
                                   onFocus={()=>setCaption(fullTitle)} onBlur={()=>setCaption("")}
-                                  className={styles.spine}
-                                  style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 172px, 46vw), 232px) - ${style.height}px)` }}
+                                  className={styles.spine} data-wide={Array.from(work.title).length > 9}
+                                  style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 164px, 46vw), 244px) - ${style.height}px)` }}
                                 >
                                   {selected && <span aria-hidden="true" className="absolute left-0 top-0 z-10 grid size-4 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
                                   <span aria-hidden="true" title={displayAuthor} className="spine-line shrink-0 text-right text-xs text-[#fff5dc]">{displayAuthor}</span>
@@ -981,7 +982,7 @@ export default function CreatePage() {
                           <div aria-hidden="true" className={styles.board} />
                         </div>
                       ))}
-                      <p className="min-h-5 text-sm text-stone-800 [overflow-wrap:anywhere]">{caption || "背表紙を選ぶと、作品の詳細を読めます。"}</p>
+                      <p className={styles.caption}>{caption || "背表紙を選ぶと、作品の詳細を読めます。"}</p>
                     </div>
                   ) : <p className="rounded-xl bg-white/70 p-5 text-stone-600">本棚に表示できる作品がありません。</p>}
                   {shelfError && <p className="mt-3 text-sm text-red-800" role="alert">{shelfError}</p>}
@@ -989,12 +990,12 @@ export default function CreatePage() {
               )}
 
               {!isLoadingShelf && !shelfError && shelfMode === "authors" && (
-                <div className="mt-5">
+                <div className={styles.catalogue}>
                   {authorShelves.length > 0 ? (
                     <>
-                    <p className="mb-3 text-sm text-stone-600">青空文庫CSVの姓読み・名読みを使って表示します。読み情報がない作家は「すべて」に含まれます。</p>
                     <KanaIndex label="作家一覧の五十音索引" value={authorListLetter} availableLetters={authorAvailableLetters} onChange={selectAuthorLetter} />
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    <p className="mb-3 text-sm text-stone-600">読み情報がない作家は「すべて」に含まれます。</p>
+                    <div className={styles.authors}>
                     {authorShelves.map((shelf) => (
                       <button
                           type="button"
@@ -1007,8 +1008,12 @@ export default function CreatePage() {
                             setShelfMode("author-works");
                             void requestAuthorWorks(shelf.personId);
                           }}
-                          className="flex min-h-14 min-w-0 items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-3 text-left hover:bg-stone-50"
-                        ><span className="min-w-0"><strong className="block break-words">{formatAozoraAuthorDisplayName(shelf.author)}</strong><span className="mt-1 block text-sm text-stone-600">{shelf.workCount}作品 · {shelf.sampleTitles.slice(0, 2).join("・")}</span></span><span aria-hidden="true" className="text-xl">›</span></button>
+                          className={styles.author}
+                        >
+                          <strong>{formatAozoraAuthorDisplayName(shelf.author)}</strong>
+                          <span>{shelf.sampleTitles.slice(0, 2).join("・")}</span>
+                          <span className={styles.count}>収録作品数：{shelf.workCount} 作品<span>作品を見る ›</span></span>
+                        </button>
                     ))}
                     </div>
                     </>
@@ -1020,9 +1025,9 @@ export default function CreatePage() {
               )}
 
               {!isLoadingShelf && !shelfError && shelfMode === "works" && (
-                <div className="mt-5">
-                  <p className="mb-3 text-sm text-stone-600">青空文庫CSVの作品名読み・ソート用読みを使って表示します。読み情報がない作品は「すべて」に含まれます。</p>
+                <div className={styles.catalogue}>
                   <KanaIndex label="作品一覧の五十音索引" value={workListLetter} availableLetters={workAvailableLetters} onChange={selectWorkLetter} />
+                  <p className="mb-3 text-sm text-stone-600">読み情報がない作品は「すべて」に含まれます。</p>
                   {listedWorks.length > 0 ? (
                     <div className="grid gap-3">
                       {listedWorks.map(renderWorkCard)}
@@ -1035,7 +1040,7 @@ export default function CreatePage() {
               )}
 
               {shelfMode === "author-works" && (
-                <div className="mt-5">
+                <div className={styles.catalogue}>
                   <button type="button" onClick={() => { authorRequestIdRef.current += 1; setIsLoadingAuthorWorks(false); setShelfMode("authors"); }} className="min-h-11 underline underline-offset-4">作家の棚へ戻る</button>
                   <h3 ref={authorWorksHeadingRef} tabIndex={-1} className="mt-3 scroll-mt-20 break-words text-xl font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-700">{formatAozoraAuthorDisplayName(activeAuthor)}</h3>
                   {isLoadingAuthorWorks && <p className="mt-4 text-stone-600" role="status">作品を読み込んでいます…</p>}
@@ -1056,9 +1061,13 @@ export default function CreatePage() {
               )}
             </div>
           ) : (
-            <div className="mt-6">
-              <p className="text-stone-600">作品名や作者名から探せます。</p>
-              <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <div className={styles.search}>
+              <h3>作品を検索する</h3>
+              <p>作品名や作者名から探せます。</p>
+              <div className={styles.query}>
+                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+                </svg>
                 <input
                   type="search"
                   value={query}
@@ -1066,9 +1075,9 @@ export default function CreatePage() {
                   onKeyDown={(e) => { if (e.key === "Enter") void searchWorks(); }}
                   placeholder="作品名や作者名を入力"
                   aria-label="作品名や作者名を検索"
-                  className="min-h-12 min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-5 py-3 outline-none focus:border-stone-500"
+                  className={styles.field}
                 />
-                <button type="button" onClick={() => void searchWorks()} disabled={isSearching || !query.trim()} className="min-h-12 rounded-xl bg-stone-800 px-6 py-3 font-medium text-white transition hover:bg-stone-700 disabled:opacity-50">
+                <button type="button" onClick={() => void searchWorks()} disabled={isSearching || !query.trim()} className={styles.primary}>
                   {isSearching ? "検索中…" : "検索"}
                 </button>
               </div>
