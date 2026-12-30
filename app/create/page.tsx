@@ -1,4 +1,5 @@
 "use client";
+import styles from "./bookshelf.module.css";
 import { canSelectEdition, editionBlockReason } from "../../lib/edition-readiness";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -268,7 +269,7 @@ function SpineTitle({ title }: { title: string }) {
 }
 
 function spineStyle(work: Work, index: number): { backgroundColor: string; height: number } {
-  const palettes = ["#7f3f37", "#3d6255", "#4a5878", "#805a34", "#58465f", "#506d79"];
+  const palettes = ["#793c30", "#384e3b", "#34445b", "#775435", "#584051", "#3d5559"];
   const hash = Array.from(work.id).reduce((sum, character) => sum + character.charCodeAt(0), index * 13);
   return {
     backgroundColor: palettes[hash % palettes.length],
@@ -362,7 +363,7 @@ function SelectedBookPanel({
     : null;
 
   return (
-    <section className="rounded-2xl bg-white p-4 shadow-sm sm:p-5" aria-labelledby={headingId}>
+    <section className={styles.selection} aria-labelledby={headingId}>
       <div className="flex items-baseline justify-between gap-2">
         <h2 id={headingId} className="text-xl font-bold">あなたの本</h2>
         <span className="text-sm text-stone-500">{works.length}作品</span>
@@ -384,7 +385,7 @@ function SelectedBookPanel({
                     {estimatedBodyPages === null && (estimate.status === "error" || estimate.status === "ready") && <button type="button" onClick={() => onRetry(work)} className="ml-2 min-h-8 underline underline-offset-2">再計算</button>}
                   </p>
                 </div>
-                <div className="grid shrink-0 grid-cols-2 gap-1">
+                <div className={`${styles.controls} grid shrink-0 grid-cols-2 gap-1`}>
                   <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↑</button>
                   <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↓</button>
                   <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="col-span-2 min-h-11 rounded-lg text-sm text-stone-600 disabled:opacity-50">削除</button>
@@ -395,13 +396,13 @@ function SelectedBookPanel({
         </ol>
       )}
       {children}
-      <div className="sticky bottom-0 z-10 mt-3 border-t border-stone-200 bg-white pt-3 pb-[max(8px,env(safe-area-inset-bottom))]">
+      <div className={styles.summary}>
       <p className="text-sm text-stone-700" role="status">
         {finishedLayout
-          ? `本文合計：約${finishedLayout.bodyPageCount}ページ　仕上がり予想ページ数：約${finishedLayout.totalPageCount}ページ`
+          ? <>本文合計：約{finishedLayout.bodyPageCount}ページ<br />仕上がり予想ページ数：約{finishedLayout.totalPageCount}ページ</>
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
-      <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className="mt-4 min-h-12 w-full rounded-xl bg-stone-800 px-4 py-3 font-semibold text-white transition hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40">表紙を作る</button>
+      <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className={styles.primary}>表紙を作る</button>
       </div>
     </section>
   );
@@ -886,17 +887,15 @@ export default function CreatePage() {
   );
 
   return (
-    <main className="min-h-screen bg-stone-50 px-3 py-4 text-stone-800 sm:px-6">
-      <div className="mx-auto max-w-[1536px] pb-28 lg:pb-0">
-
-        <CreationProgress currentStep={1} />
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="font-serif text-2xl font-bold tracking-widest">編む本</h1>
+    <main className={styles.page}>
+      <header className={styles.header}>
+        <div>
+          <h1><span aria-hidden="true">📚</span>編む本<small aria-hidden="true">amuhon</small></h1>
           <DraftSaveStatus loadState={loadState} saveState={saveState} onRetry={() => flushDraft()} />
         </div>
-
-
-
+      </header>
+      <div className={styles.workspace}>
+        <CreationProgress currentStep={1} />
         {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定の非公開テストです。対象作品から選書できます。公開・販売の権利承認は行わず、Stripe test mode以外の決済はできません。</p>}
 
 
@@ -906,12 +905,11 @@ export default function CreatePage() {
         <div className={mobileBookOpen ? "hidden lg:block" : "min-w-0"}>
         <section className="mt-0" aria-labelledby="work-discovery-heading">
           <h2 id="work-discovery-heading" className="sr-only">本棚から探す</h2>
-          <div className="flex flex-wrap gap-1 text-sm font-semibold sm:gap-2" aria-label="作品の見つけ方">
+          <div className={styles.tabs} aria-label="作品の見つけ方">
                 <button
                   type="button"
                   aria-pressed={discoveryMode === "shelf" && shelfMode === "bookshelf"}
                   onClick={() => { setDiscoveryMode("shelf"); setShelfMode("bookshelf"); }}
-                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && shelfMode === "bookshelf" ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >本棚</button>
                 <button
                   type="button"
@@ -920,7 +918,6 @@ export default function CreatePage() {
                     setDiscoveryMode("shelf"); setShelfMode("authors");
                     if (authorShelves.length === 0 && !isLoadingAuthorList) void requestAuthorList();
                   }}
-                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && (shelfMode === "authors" || shelfMode === "author-works") ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >作家一覧</button>
                 <button
                   type="button"
@@ -929,10 +926,8 @@ export default function CreatePage() {
                     setDiscoveryMode("shelf"); setShelfMode("works");
                     if (listedWorks.length === 0 && !isLoadingWorkList) void requestWorkList();
                   }}
-                  className={`min-h-11 rounded-lg px-2 py-2 sm:px-4 ${discoveryMode === "shelf" && shelfMode === "works" ? "bg-stone-800 text-white" : "bg-white text-stone-700"}`}
                 >作品一覧</button>
-            <button type="button" aria-pressed={discoveryMode === "search"} onClick={() => setDiscoveryMode("search")}
-              className="min-h-11 rounded-lg bg-white px-2 py-2 aria-pressed:bg-stone-800 aria-pressed:text-white sm:px-4">検索する</button>
+                <button type="button" aria-pressed={discoveryMode === "search"} onClick={() => setDiscoveryMode("search")}>検索する</button>
           </div>
           {discoveryMode === "shelf" ? (
             <div className="mt-3">
@@ -945,21 +940,18 @@ export default function CreatePage() {
               {isLoadingShelf && <p className="mt-5 rounded-xl bg-white p-5 text-stone-600" role="status">本棚を準備しています…</p>}
 
               {!isLoadingShelf && !shelfError && shelfMode === "bookshelf" && (
-                <div className="rounded-2xl border border-amber-950/10 bg-[#eee5d4] p-3 shadow-inner">
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-                    <div>
-                      <h3 className="text-sm font-bold text-stone-800 sm:text-lg">青空文庫の本棚</h3>
-                    </div>
-                    <button type="button" onClick={() => void requestAnotherBookshelf()} disabled={isRefreshingShelf} className="min-h-11 rounded-xl bg-amber-950 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-amber-900 disabled:opacity-60">
+                <div className={styles.cabinet}>
+                  <div className={styles.toolbar}>
+                    <button type="button" onClick={() => void requestAnotherBookshelf()} disabled={isRefreshingShelf} className={styles.primary}>
                       {isRefreshingShelf ? "本棚を整えています…" : "ほかの本棚を見る"}
                     </button>
                   </div>
                   {refreshShelfError && <p className="mb-3 text-sm text-red-800" role="alert">{refreshShelfError}</p>}
                   {shelfWorks.length > 0 ? (
-                    <div ref={shelfRef} className="space-y-2" aria-label="作品の本棚">
+                    <div ref={shelfRef} className={styles.shelves} aria-label="作品の本棚">
                       {groupShelfRows(shelfWorks, capacity).map((row, rowIndex) => (
                         <div key={`shelf-${rowIndex}`} className="min-w-0" aria-label={`${rowIndex + 1}段目の本棚`}>
-                          <div className="flex items-end gap-1">
+                          <div className={styles.row}>
                             {row.map((work, index) => {
                               const style = spineStyle(work, index + rowIndex * row.length);
                               const selected = isSelected(work.id);
@@ -976,10 +968,9 @@ export default function CreatePage() {
                                   title={fullTitle}
                                   onMouseEnter={()=>setCaption(fullTitle)} onMouseLeave={()=>setCaption("")}
                                   onFocus={()=>setCaption(fullTitle)} onBlur={()=>setCaption("")}
-                                  className="relative flex min-w-0 max-w-24 flex-1 items-stretch justify-center gap-1 overflow-hidden rounded-t border border-black/20 px-0.5 py-2 [container-type:size] text-[#fff8e9] shadow-md transition hover:-translate-y-1 focus-visible:z-10 focus-visible:outline-3 focus-visible:outline-amber-800"
+                                  className={styles.spine}
                                   style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 172px, 46vw), 232px) - ${style.height}px)` }}
                                 >
-                                  <span aria-hidden="true" className="absolute inset-y-0 left-1 w-px bg-white/20" />
                                   {selected && <span aria-hidden="true" className="absolute left-0 top-0 z-10 grid size-4 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
                                   <span aria-hidden="true" title={displayAuthor} className="spine-line shrink-0 text-right text-xs text-[#fff5dc]">{displayAuthor}</span>
                                   <SpineTitle title={work.title} />
@@ -987,7 +978,7 @@ export default function CreatePage() {
                               );
                             })}
                           </div>
-                          <div aria-hidden="true" className="h-3 rounded-sm border-t-2 border-[#bd9a69] bg-gradient-to-b from-[#9a7145] to-[#76512d] shadow-[0_5px_6px_rgba(50,31,13,.25)]" />
+                          <div aria-hidden="true" className={styles.board} />
                         </div>
                       ))}
                       <p className="min-h-5 text-sm text-stone-800 [overflow-wrap:anywhere]">{caption || "背表紙を選ぶと、作品の詳細を読めます。"}</p>
@@ -1101,7 +1092,7 @@ export default function CreatePage() {
         </div>
         <aside className={mobileBookOpen ? "min-w-0" : "hidden min-w-0 lg:block"} aria-label="選択中の本"
           onKeyDown={e=>{if(e.key==="Escape")setMobileBookOpen(false)}}>
-          <div className="w-full min-w-0 rounded-2xl bg-white">
+          <div className={styles.panel}>
             <button ref={panelClose} type="button" className="ml-4 mt-3 min-h-11 rounded-lg border border-stone-300 px-4 lg:hidden" onClick={()=>setMobileBookOpen(false)}>閉じる</button>
           <SelectedBookPanel
             headingId="selected-book-desktop-heading"
@@ -1129,13 +1120,13 @@ export default function CreatePage() {
         </div>
         </div>
 
-        <div hidden={mobileBookOpen} className="fixed inset-x-0 bottom-0 z-40 border-t border-stone-200 bg-[#fffdf8] p-3 shadow-[0_-6px_22px_rgba(0,0,0,.12)] lg:hidden">
+        <div hidden={mobileBookOpen} className={`${styles.mobileBar} lg:hidden`}>
           <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="font-semibold">あなたの本 · {selectedWorks.length}作品</p>
               <p className="truncate text-xs text-stone-600">{selectedWorks.length === 0 ? "本棚から作品を選んでください" : selectedWorks.map((work) => work.title).join("・")}</p>
             </div>
-            <button type="button" onClick={() => { shelfOffset.current = window.scrollY; setMobileBookOpen(true); }} aria-expanded={mobileBookOpen} className="min-h-11 shrink-0 rounded-lg bg-stone-800 px-4 py-2 text-sm font-semibold text-white">内容を見る</button>
+            <button type="button" onClick={() => { shelfOffset.current = window.scrollY; setMobileBookOpen(true); }} aria-expanded={mobileBookOpen} className={styles.primary}>内容を見る</button>
           </div>
         </div>
         {detailWork && (
