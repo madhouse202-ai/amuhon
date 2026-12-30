@@ -171,10 +171,10 @@ function KanaIndex({
     <nav aria-label={label} className={styles.index}>
       <div className={styles.indexHeading}>
         <h3>{label.startsWith("作家") ? "作家" : "作品"}を探す</h3>
-        <p>読みの頭文字から探す</p>
-      </div>
-      <div className={styles.letters}>
         <button type="button" aria-pressed={value === null} onClick={() => onChange(null)}>すべて</button>
+      </div>
+      <p>読みの頭文字から探す</p>
+      <div className={styles.letters}>
         {GOJUON_ROWS.map((row) => (
           <div key={row[0]} role="group" aria-label={`${row[0]}行`} className={styles.kanaRow}>
             {row.map((letter) => (
@@ -187,7 +187,6 @@ function KanaIndex({
                 onClick={() => onChange(letter)}
               >{letter}</button>
             ))}
-            {Array.from({ length: 5 - row.length }, (_, index) => <span key={`empty-${index}`} aria-hidden="true" />)}
           </div>
         ))}
       </div>

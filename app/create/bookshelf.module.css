@@ -218,25 +218,35 @@
   gap: 4px;
 }
 .indexHeading h3, .search > h3, .catalogue > h3 { font: 500 24px/1.5 var(--serif); }
-.indexHeading p, .catalogue > p { color: #5c554c; font-size: 14px; }
+.index > p, .catalogue > p { color: #5c554c; font-size: 14px; }
+.indexHeading { align-items: center; margin-bottom: 4px; }
+.indexHeading button { min-width: 80px; min-height: 44px; }
 .letters {
   display: grid;
-  grid-template-columns: 76px repeat(3, minmax(0,1fr));
-  gap: 4px 8px;
+  direction: rtl;
+  grid-template-columns: repeat(10, minmax(0,1fr));
+  gap: 4px;
   margin: 10px 0;
 }
-.letters > button { grid-row: span 4; align-self: start; }
-.kanaRow { display: grid; grid-template-columns: repeat(5,1fr); gap: 2px; }
-.letters button {
-  min-height: 36px;
+.kanaRow {
+  direction: ltr;
+  display: grid;
+  grid-template-rows: repeat(5, minmax(40px, 1fr));
+  gap: 4px;
+}
+.kanaRow[aria-label="や行"] button:nth-child(2) { grid-row: 3; }
+.kanaRow[aria-label="や行"] button:nth-child(3) { grid-row: 5; }
+.kanaRow button { min-width: 0; }
+.index button {
   border: 1px solid #d8cdbb;
   border-radius: 4px;
   background: #fffcf5;
   font-size: 16px;
 }
-.letters button:disabled { color: #968b79; background: #f4efe5; cursor: not-allowed; }
-.letters button:enabled:hover { border-color: #535d48; }
-.letters button[aria-pressed="true"] { background: #535d48; color: white; }
+.index button:disabled { color: #968b79; background: #f4efe5; cursor: not-allowed; }
+.index button:enabled:hover { border-color: #535d48; }
+.index button[aria-pressed="true"] { background: #535d48; color: white; }
+.index button:focus-visible { z-index: 1; }
 .authors { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); gap: 12px; }
 .author, .work {
   min-width: 0;
@@ -299,12 +309,10 @@
   .search:has(.query + div, .query + p)::after { display: none; }
 }
 @media (max-width: 959px) {
-  .letters { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .letters > button { grid-row: auto; grid-column: 1/-1; }
-  .letters button { min-height: 44px; }
+  .kanaRow { grid-template-rows: repeat(5, minmax(48px, 1fr)); }
 }
 @media (max-width: 639px) {
-  .letters { grid-template-columns: 1fr; }
+  .letters { margin-inline: -6px; gap: 2px; }
   .indexHeading h3, .search > h3 { font-size: 20px; }
   .query, .work { flex-direction: column; align-items: stretch; }
   .field { flex: none; font-size: 16px; }
