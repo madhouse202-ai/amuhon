@@ -72,3 +72,26 @@ Registry転送中。専用実行SA amuhon-preprint-worker の作成開始。鍵�
 実行SA作成成功。staging-supabase-secret-keyとpdf-worker-internal-authの2 Secretだけに専用SAの読み取り付与開始。
 2 Secret付与とも成功。次に前回のローカル検証用アプリで実作品のページ候補を確認。事前検査は /api/orders を遮断しDB注文を作らない。
 事前確認1回目は /api/works?browse=discover が500（11.3秒）、登録0。青空文庫公式ZIPは200、stagingは認証なし401、同じローカルAPIは再確認200。原因未確定、権利照合等の変更なし。
+事前確認　坊っちゃん160、銀河鉄道の夜78。作品別組版から地獄変52、銀河鉄道の夜＋走れメロス96、地獄変＋斜陽＋蜘蛛の糸252、坊っちゃん＋人間失格＋斜陽498に編者文前後各1ページを添える500を候補とする。500も注文登録遮断のままブラウザー確認。
+Registry push成功 sha256:951fde6e5ef8d19e2dcf729aae6788b216c44b033defc863715b596cab30f6be。東京 amuhon-preprint を上記digestと専用SA・両v1、承認構成・一時1Giで作成開始（起動なし）。
+Job作成成功。500候補は上記3作＋冒頭・末尾でブラウザー組版500を確認（登録0）。検証前にJob設定、専用キュー、IAMを再確認。
+52a 開始前。実作品 地獄変、専用プロファイルで1件登録予定、staging専用キューを確認後に単体実行。
+52a 9f812e29-2778-413f-a4d6-ceeafe0246b3 queued 1件、試行0。Cloud Run単体を1回起動する。
+52a 起動受付 amuhon-preprint-vlwfh、再投入禁止。
+52a 実画面で確定52ページ1,980円、配送前・購入不可、価格照合・検査済。02:20:46.703Z決定→02:22:48.227Z表示確認121.5秒（手動起動待ち込み）。{"order_id":"9f812e29-2778-413f-a4d6-ceeafe0246b3","state":"ready","attempts":1,"declared":52,"pages":52,"yen":null,"pdf":1473016,"png":9608753,"created_at":"2026-12-31 02:21:12.217317+00","files_validated_at":"2026-12-31 02:22:42.290022+00"}
+52b 開始前。実作品 地獄変、専用プロファイルで1件登録予定、staging専用キューを確認後に単体実行。
+52b 53d83d13-10a3-4394-b905-ad2bbf3e51df queued 1件、試行0。Cloud Run単体を1回起動する。
+52b 起動受付 amuhon-preprint-b4qwl。再投入禁止。
+52b amuhon-preprint-b4qwl 2026-12-31T02:23:57.021Z 決定→2026-12-31T02:25:09.287Z 画面確認、1980円。価格照合OK。{"order_id":"53d83d13-10a3-4394-b905-ad2bbf3e51df","state":"ready","attempts":1,"declared":52,"pages":52,"yen":null,"pdf":1473016,"png":9608753,"created_at":"2026-12-31 02:24:05.118274+00","files_validated_at":"2026-12-31 02:25:05.139059+00"}
+500a 開始前。実作品 坊っちゃん 人間失格 斜陽、専用プロファイルで1件登録予定、staging専用キューを確認後に単体実行。
+500a a22c7a58-ca86-4aef-bf19-89c633564f83 queued 1件、試行0。Cloud Run単体を1回起動する。
+回収準備。専用Scheduler用SA amuhon-preprint-scheduler を鍵なしで作成し、当該Jobだけroles/run.invokerを付与予定。既存の停止中Schedulerは変更しない。
+500a 起動受付 amuhon-preprint-6d8x4。再投入禁止。
+Scheduler用SA作成成功。専用Jobへの実行権限付与開始。
+専用JobへのScheduler用SA invoker付与成功。定期実行はまだ未作成。
+500a amuhon-preprint-6d8x4 2026-12-31T02:26:09.862Z 決定→2026-12-31T02:28:06.616Z 画面確認、4780円。価格照合OK。{"order_id":"a22c7a58-ca86-4aef-bf19-89c633564f83","state":"ready","attempts":1,"declared":500,"pages":500,"yen":null,"pdf":3789634,"png":9671159,"created_at":"2026-12-31 02:26:25.174646+00","files_validated_at":"2026-12-31 02:28:04.574054+00"}
+500b 開始前。実作品 坊っちゃん 人間失格 斜陽、専用プロファイルで1件登録予定、staging専用キューを確認後に単体実行。
+52aのみ、前回と同じテスト限定サーバー・staging決済設定1件live=falseを確認。通信断、復元、架空配送先、価格、Stripeテスト画面への遷移を検証。支払操作はしない。
+52a 通信断1回→再照会・再読込で復元、注文追加0。配送先登録、最終確認1,980円一致、同意前進行不可、Checkout 200、02:29:13.609Z Stripe cs_test へ遷移1回、支払いなし。7秒後のStripeページ本文からの金額取得は未確認。
+500b 9e227555-4990-4d34-934a-6bcf339126cd queued 1件、試行0。Cloud Run単体を1回起動する。
+500b 起動受付 amuhon-preprint-wd2gb。再投入禁止。
