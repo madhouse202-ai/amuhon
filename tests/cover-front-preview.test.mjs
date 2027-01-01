@@ -84,8 +84,8 @@ test("cover preview is always available and survives title/editor edits without 
   assert.match(cover, /<CoverSpreadPreview[\s\S]*?pageCount=\{previewBodyPageCount\}/);
   assert.match(cover, /背幅はプレビュー用の仮設定/);
   assert.match(cover, /confirmedBodyPageCount === null/);
-  assert.match(preview, /JSON\.stringify\(\[title, editor, coverStyle, coverColor, pageCount\]\)/);
-  assert.match(preview, /createSpreadCoverPreviewBlob\(\{ title, editor, coverStyle, coverColor \}, pageCount\)/);
+  assert.match(preview, /JSON\.stringify\(\[title, coverTitle, editor, coverStyle, coverColor, pageCount\]\)/);
+  assert.match(preview, /createSpreadCoverPreviewBlob\(\{ title, coverTitle, editor, coverStyle, coverColor \}, pageCount\)/);
   assert.match(preview, /alt="表表紙・背表紙・裏表紙の全体プレビュー"/);
   assert.match(preview, /PREVIEW_RENDER_DEBOUNCE_MS = 160/);
   assert.match(preview, /aria-busy=\{!current\}/);

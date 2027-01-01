@@ -382,7 +382,7 @@ function CoverPage({
         title={data.title}
         editor={data.editor}
         coverStyle={data.coverStyle}
-        coverColor={data.coverColor}
+        coverTitle={data.coverTitle} coverColor={data.coverColor}
         pageCount={pageCount}
         className="absolute inset-0 h-full w-full rounded-none shadow-none"
       />
@@ -1660,7 +1660,7 @@ export default function FinalPage() {
           {canPrint && (
             <section className={styles.book} aria-label="完成した本の内容">
               <div className={styles.feature}>
-                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-full" />
+                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverTitle={data.coverTitle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-full" />
                 <div>
                   <h2>{data.title}</h2>
                   <p className="mt-3">編者　{data.editor}</p>
@@ -1738,7 +1738,7 @@ export default function FinalPage() {
                   : <p>仕上がりページ数をご確認ください。</p>
               ) : <>
               <div className="mb-4 hidden items-center gap-3 lg:flex">
-                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-16 shrink-0" />
+                <CoverFrontPreview title={data.title} editor={data.editor} coverStyle={data.coverStyle} coverTitle={data.coverTitle} coverColor={data.coverColor} pageCount={submissionPageCount} className="w-16 shrink-0" />
                 <div className="min-w-0"><p className="line-clamp-3 break-words font-serif font-bold">{data.title}</p>
                   <p className="mt-2 text-sm">{submissionPageCount}ページ · {data.works.length}作品</p></div>
               </div>

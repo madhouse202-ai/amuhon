@@ -146,7 +146,7 @@ function drawBotanicalPanel(
 }
 
 const family = '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif';
-type CoverBook = Pick<BookData,"title"|"editor"|"coverStyle"|"coverColor">;
+type CoverBook = Pick<BookData,"title"|"editor"|"coverStyle"|"coverColor"|"coverTitle">;
 type Layout = NonNullable<ReturnType<typeof calculateCoverLayout>>;
 
 function inside(ctx: CanvasRenderingContext2D, line:string, x:number, y:number,
@@ -168,7 +168,7 @@ function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:numbe
   const y=layout.coverHeightMm/2*sy;
   const botanical=book.coverStyle==="botanical";
   const title=book.title.trim()||"わたしの本", editor=book.editor.trim()||"編者";
-  const halfHeight=(botanical?34:64)*sy;
+  const halfHeight=(botanical?28:64)*sy;
   ctx.save();
   ctx.setTransform(scale,0,0,scale,0,0);
   ctx.textAlign="center";
@@ -181,9 +181,9 @@ function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:numbe
     const gap=botanical?4*dpi/25.4:12*sy;
     const titleFont=`bold ${t}px ${family}`, editorFont=`${e}px ${family}`;
     ctx.font=titleFont;
-    const titles=wrapCanvasText(ctx,title,(botanical?71:81)*sx);
+    const titles=wrapCanvasText(ctx,book.coverTitle ?? title,(botanical?58:81)*sx);
     ctx.font=editorFont;
-    const editors=wrapCanvasText(ctx,editor,(botanical?65:81)*sx);
+    const editors=wrapCanvasText(ctx,editor,(botanical?58:81)*sx);
     const height=titles.length*titleStep+gap+editors.length*editorStep;
     if(height>halfHeight*2) continue;
     const top=y-height/2;
@@ -191,7 +191,7 @@ function drawLettering(ctx:CanvasRenderingContext2D, book:CoverBook, pages:numbe
       ...titles.map((line,i)=>({line,font:titleFont,alpha:1,baseline:top+t*(botanical?0.9:0.86)+i*titleStep})),
       ...editors.map((line,i)=>({line,font:editorFont,alpha:botanical?0.95:0.85,baseline:top+titles.length*titleStep+gap+e+i*editorStep})),
     ];
-    const halfWidth=(botanical?36:42)*sx;
+    const halfWidth=(botanical?30:42)*sx;
     if(!lines.every(row=>{
       ctx.font=row.font;
       return inside(ctx,row.line,x,row.baseline,x-halfWidth,y-halfHeight,x+halfWidth,y+halfHeight);
@@ -263,7 +263,7 @@ export function getFrontCoverSourceRect(layout: ReturnType<typeof calculateCover
 }
 
 export async function renderSpreadCoverPng(
-  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor">,
+  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor" | "coverTitle">,
   bodyPdfPageCount: number,
   showSpineText = true,
   outputDpi = BOOK_PRODUCTION.dpi,
@@ -347,7 +347,7 @@ export async function renderSpreadCoverPng(
 
 /** Render a screen-sized spread directly; never create or downsample a print-ready PNG. */
 export function createSpreadCoverPreviewBlob(
-  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor">,
+  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor" | "coverTitle">,
   bodyPdfPageCount: number,
 ): Promise<Blob> {
   return renderSpreadCoverPng(book, bodyPdfPageCount, true, 96);
@@ -358,7 +358,7 @@ export function createSpreadCoverPreviewBlob(
  * and artwork logic as the print spread. No print-sized image is created.
  */
 export async function createFrontCoverPreviewBlob(
-  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor">,
+  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor" | "coverTitle">,
   bodyPdfPageCount: number,
 ): Promise<Blob> {
   const layout = calculateCoverLayout(bodyPdfPageCount);

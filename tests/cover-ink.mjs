@@ -27,6 +27,19 @@ try {
       lines.push(text);
       fill.call(this,text,x,y);
     };
+    for(const style of ["classic","free","botanical"]) {
+      for(const color of style==="botanical"?["red","blue","green"]:["red"]){
+        let expected;
+        for(const dpi of [96,350]){
+          ink=null; lines=[];
+          const book={title:"旅の小さな記録",coverTitle:"旅の小さな\n記録",editor:"編者",coverStyle:style,coverColor:color};
+          await renderSpreadCoverPng(book,500,true,dpi);
+          if(lines[0]!=="旅の小さな" || lines[1]!=="記録" || lines.join("").includes("\n")) throw Error("cover break");
+          if(expected && expected!==JSON.stringify(lines)) throw Error("print differs");
+          expected=JSON.stringify(lines);
+        }
+      }
+    }
     const results=[];
     for(const style of ["classic","free","botanical"])for(const pages of [24,500])for(const n of [1,25,100]){
       ink=null;lines=[];

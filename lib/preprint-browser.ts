@@ -28,6 +28,7 @@ export function preprintSelection(book: BookData, preview: {
       preview.sourceHashes.some(hash => !/^[a-f0-9]{64}$/.test(hash))) throw Error(changed);
   return {
     book: {title:book.title,editor:book.editor,coverStyle:book.coverStyle,coverColor:book.coverColor,
+      ...(book.coverTitle ? {coverTitle:book.coverTitle} : {}),
       ...(book.editorNotes ? {editorNotes:book.editorNotes} : {}),
       works:book.works.map(w => ({id:w.id,expectedXhtml:w.xhtmlUrl,expectedBibliography:editionBibliography(w)}))},
     declaredBodyPdfPageCount:preview.bodyPdfPageCount, sourceHashes:preview.sourceHashes,

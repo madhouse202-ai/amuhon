@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { afterEach, test } from "node:test";
-import { readBookDraft, saveBookData, trySaveBookDraft } from "../lib/book.ts";
+import { validCoverTitle, bookLayoutKey, readBookDraft, saveBookData, trySaveBookDraft } from "../lib/book.ts";
 import { CURRENT_BODY_LAYOUT_VERSION } from "../lib/production.ts";
 
 const readSource = (path) => readFile(new URL(path, import.meta.url), "utf8");
@@ -162,7 +162,8 @@ test("the screens debounce edits, flush before leaving, and expose save status",
   assert.match(hook, /if \(pendingDraftRef\.current\) persistDraft\(pendingDraftRef\.current\)/);
   assert.match(createPage, /selectedWorks = draft\.works/);
   assert.match(createPage, /flushDraft\(\{ \.\.\.draft, works: selectedWorks \}\)/);
-  assert.match(coverPage, /updateDraft\(\(current\) => \(\{ \.\.\.current, title: e\.target\.value \}\)\)/);
+  assert.ok(coverPage.includes('title: value.replaceAll("\\n","")'));
+  assert.ok(coverPage.includes('coverTitle: value.includes("\\n") ? value : undefined'));
   assert.match(coverPage, /updateDraft\(\(current\) => \(\{ \.\.\.current, editor: e\.target\.value \}\)\)/);
   assert.match(coverPage, /if \(!saveCoverSettings\(\)\) return/);
   assert.match(coverPage, /allowCompletedNavigation=\{saveState === "idle" \|\| saveState === "saved"\}/);
@@ -188,4 +189,14 @@ test("long first publications survive edits and a rejected save preserves the so
   storage.set("amuhon-book","{");
   assert.equal(trySaveBookDraft({...draft,works:[]}),false);
   assert.equal(storage.get("amuhon-book"),"{");
+});
+test("front breaks survive reload, invalidate preview and never change the title or order", () => {
+  const draft = {productionLayoutVersion:CURRENT_BODY_LAYOUT_VERSION,works:[work,{...work,id:"42"}], title:"夜の本",editor:"編",coverStyle:"classic",coverColor:"red"};
+  const split = {...draft,coverTitle:"夜の\n本"};
+  saveBookData(split);
+  assert.deepEqual(readBookDraft().data,split);
+  assert.notEqual(bookLayoutKey(split),bookLayoutKey(draft));
+  assert.notEqual(bookLayoutKey(split),bookLayoutKey({...split,works:[...split.works].reverse()}));
+  assert.ok(validCoverTitle(split.coverTitle,draft.title));
+  for(const bad of ["夜の\n絵本","夜の\n\n本","夜の本\n",12]) assert.equal(validCoverTitle(bad,draft.title),false);
 });

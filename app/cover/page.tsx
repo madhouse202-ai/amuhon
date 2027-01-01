@@ -34,6 +34,8 @@ export default function CoverPage() {
 
   const bookData: BookData | null = loadState === "ready" ? draft : null;
   const title = draft.title;
+  const coverTitle = draft.coverTitle;
+  const badBreak = coverTitle !== undefined && coverTitle.split("\n").some(line => !line.trim());
   const editor = draft.editor;
   const coverStyle: CoverStyle = draft.coverStyle;
   const coverColor: CoverColor = draft.coverColor;
@@ -81,7 +83,7 @@ export default function CoverPage() {
     setCoverExporting(true);
     try {
       const { createSpreadCoverPngBlob } = await import("@/lib/print-cover-renderer");
-      const blob = await createSpreadCoverPngBlob({ title, editor, coverStyle, coverColor }, confirmedBodyPageCount);
+      const blob = await createSpreadCoverPngBlob({ title, coverTitle, editor, coverStyle, coverColor }, confirmedBodyPageCount);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -97,9 +99,11 @@ export default function CoverPage() {
 
   function saveCoverSettings() {
     if (loadState !== "ready") return false;
+    if (badBreak) return flushDraft(draft);
     const normalizedDraft = {
       ...draft,
       title: title.trim() || "わたしの本",
+      coverTitle: coverTitle?.trim(),
       editor: editor.trim() || "編者",
       coverStyle,
       coverColor,
@@ -143,13 +147,20 @@ export default function CoverPage() {
             <div className={styles.panel}>
               <label>
                 本のタイトル
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => updateDraft((current) => ({ ...current, title: e.target.value }))}
+                <textarea
+                  rows={2}
+                  value={coverTitle ?? title}
+                  aria-invalid={badBreak}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    updateDraft(current => ({ ...current, title: value.replaceAll("\n",""),
+                      coverTitle: value.includes("\n") ? value : undefined }));
+                  }}
                   disabled={!bookData}
                   placeholder="わたしの本"
                 />
+                <small>改行は表表紙だけに反映します。</small>
+                {badBreak && <p role="alert">空の行を取り除いてください。</p>}
               </label>
               <label>
                 編者
@@ -207,6 +218,7 @@ export default function CoverPage() {
               {spreadReady ? (
                 <CoverSpreadPreview
                   title={title}
+                  coverTitle={coverTitle}
                   editor={editor}
                   coverStyle={coverStyle}
                   coverColor={coverColor}
@@ -221,7 +233,7 @@ export default function CoverPage() {
                 ? `背幅はプレビュー用の仮設定（${PREVIEW_ONLY_BODY_PAGE_COUNT}ページ）です。完成時に確定します。`
                 : "背幅は完成した本のページ数に基づいています。"}
             </p>}
-            <button type="button" className={styles.confirm} onClick={handleSave} disabled={!bookData}>
+            <button type="button" className={styles.confirm} onClick={handleSave} disabled={!bookData || badBreak}>
               この表紙で決定
             </button>
             {rendererInternalMode && <button type="button" onClick={downloadRendererCover} disabled={!spreadReady || coverExporting} className="mt-4 rounded bg-stone-800 px-4 py-2 text-white disabled:opacity-50">{coverExporting ? "レンダリング中…" : "見開きカバーPNGをダウンロード"}</button>}

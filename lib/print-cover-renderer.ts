@@ -4,7 +4,7 @@ import { renderSpreadCoverPng } from "./cover-renderer.ts";
 
 /** High-resolution print asset. Import only from server-renderer or gated dev paths. */
 export function createSpreadCoverPngBlob(
-  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor">,
+  book: Pick<BookData, "title" | "editor" | "coverStyle" | "coverColor" | "coverTitle">,
   bodyPdfPageCount: number,
   showSpineText = true,
 ): Promise<Blob> {

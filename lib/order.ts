@@ -25,6 +25,7 @@ export type OrderBookSnapshot = {
   title: string;
   editor: string;
   coverStyle: BookData["coverStyle"];
+  coverTitle?: string;
   coverColor: BookData["coverColor"];
   editorNotes?: EditorNotesV1;
   productionLayoutVersion?: BookData["productionLayoutVersion"];

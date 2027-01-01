@@ -37,7 +37,7 @@
 .panel { margin-top: 16px; padding-bottom: 8px; }
 .panel label, .panel legend { display: block; font: 500 20px/1.5 var(--serif); }
 .panel label + label, .panel fieldset { margin-top: 20px; }
-.panel input {
+.panel :is(input,textarea) {
   display: block;
   width: 100%;
   margin-top: 6px;
@@ -48,8 +48,8 @@
   border-radius: 5px;
   font: 500 19px/1.4 var(--serif);
 }
-.panel input::placeholder { color: #746c60; }
-.panel input:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
+.panel :is(input,textarea)::placeholder { color: #746c60; }
+.panel :is(input,textarea):focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
 .panel fieldset { min-width: 0; }
 .design legend { width: 100%; padding-top: 16px; border-top: 1px solid var(--border); }
 .panel fieldset > div { display: grid; gap: 8px; margin-top: 8px; }
@@ -124,7 +124,7 @@
   .panel label + label, .panel fieldset { margin-top: 12px; }
   .panel details { margin-top: 6px; }
   .panel label, .panel legend { font-size: 17px; }
-  .panel input { min-height: 44px; font-size: 17px; margin-top: 4px; }
+  .panel :is(input,textarea) { min-height: 44px; font-size: 17px; margin-top: 4px; }
   .panel fieldset > div { margin-top: 6px; gap: 6px; }
   .panel button { min-height: 44px; }
   .design legend { padding-top: 10px; }
@@ -140,3 +140,4 @@
 @media (max-width: 359px) {
   .settings h2 { font-size: 23px; }
 }
+.panel textarea { resize: vertical; }

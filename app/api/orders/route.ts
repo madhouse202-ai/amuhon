@@ -11,7 +11,7 @@ import { readOrderUploadCookie, serializeOrderUploadCookie } from "../../../lib/
 import { createSupabaseServiceHeaders, getSupabaseServiceCredential } from "../../../lib/supabase-service-credential.ts";
 import { validOrderPostOrigin, paymentEnvironmentMatches, callOrderRpc, getSupabaseServerConfig, isValidOrderId } from "../../../lib/order-checkout-server.ts";
 import { parseCommercialRightsApproval } from "../../../lib/commercial-rights.ts";
-import { editionBibliography, MAX_BOOK_BYTES } from "../../../lib/book.ts";
+import { validCoverTitle, editionBibliography, MAX_BOOK_BYTES } from "../../../lib/book.ts";
 import { resolveAozoraWorkEditionsWithCatalog } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
 import { isLegacyBuyerAssetFlowEnabled, preprintEnabled, paymentOperationEnabled } from "../../../lib/order-production-gate.ts";
@@ -82,7 +82,7 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
 
   const title = boundedString(raw.title, 200);
   const editor = boundedString(raw.editor, 100);
-  if (!title || !editor) return null;
+  if (!title || !editor || !validCoverTitle(raw.coverTitle, title)) return null;
   const editorNotes = parseEditorNotes(raw.editorNotes);
   if (!editorNotes.ok) return null;
 
@@ -107,6 +107,7 @@ function parseBookSelection(input: unknown): ParsedBookSelection | null {
 
   return {
     title, editor, coverStyle: raw.coverStyle, coverColor: raw.coverColor,
+    ...(raw.coverTitle ? { coverTitle: raw.coverTitle } : {}),
     ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}), workIds, editions, bibliography,
   };
 }
@@ -163,7 +164,7 @@ export async function POST(request: Request) {
   const { customer, errors } = validateOrderCustomer(raw.customer);
   const bookSelection = parseBookSelection(raw.book);
   const declaredBodyPdfPageCount = safePageCount(raw.declaredBodyPdfPageCount);
-  if (!idempotencyKey || (!preprint && !customer) || !bookSelection || declaredBodyPdfPageCount === undefined) {
+  if (!idempotencyKey || (!preprint && (!customer || bookSelection?.coverTitle)) || !bookSelection || declaredBodyPdfPageCount === undefined) {
     return Response.json({
       error: "入力内容または本の情報を確認してください。",
       fields: errors,
@@ -270,6 +271,7 @@ export async function POST(request: Request) {
         editor: bookSelection.editor,
         coverStyle: bookSelection.coverStyle,
         coverColor: bookSelection.coverColor,
+        ...(bookSelection.coverTitle ? { coverTitle: bookSelection.coverTitle } : {}),
         ...(bookSelection.editorNotes ? { editorNotes: bookSelection.editorNotes } : {}),
         // Server-stamped layout version; the browser cannot choose the order format.
         productionLayoutVersion: CURRENT_BODY_LAYOUT_VERSION,

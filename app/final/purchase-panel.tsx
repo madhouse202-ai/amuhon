@@ -117,7 +117,7 @@ export function PurchasePanel({book, pages, preview}: {book:BookData;pages:numbe
 
   return <>
     <div className="mb-4 hidden items-center gap-4 lg:flex">
-      <CoverFrontPreview title={book.title} editor={book.editor} coverStyle={book.coverStyle} coverColor={book.coverColor} pageCount={pages} className="w-16 shrink-0" />
+      <CoverFrontPreview title={book.title} editor={book.editor} coverStyle={book.coverStyle} coverTitle={book.coverTitle} coverColor={book.coverColor} pageCount={pages} className="w-16 shrink-0" />
       <div className="min-w-0"><strong>{book.title}</strong>
       <p className="mt-2">{quote && quote.pages+"ページ・"}{book.works.length}作品</p></div>
     </div>

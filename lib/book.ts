@@ -43,6 +43,7 @@ export type BookData = {
   editor: string;
   coverStyle: CoverStyle;
   coverColor: CoverColor;
+  coverTitle?: string;
   /** Optional author-written front/back matter; older drafts omit this field. */
   editorNotes?: EditorNotesV1;
   /** Server-stamped for orders; absent legacy snapshots use the legacy renderer policy. */
@@ -64,10 +65,18 @@ export function editionBibliography(work: BookWork) {
     [m?.firstPublication, m?.baseText, m?.basePublisher, m?.inputter, m?.proofreader].map(v => v ?? "")]);
 }
 
+// Only line breaks can differ from the bibliographic title.
+export function validCoverTitle(value: unknown, title: string): value is string | undefined {
+  return value === undefined || (typeof value === "string" && value.length <= 400 &&
+    value.includes("\n") && !/[\r\u2028\u2029]/u.test(value) &&
+    value.split("\n").every(line => line.trim()) && value.replaceAll("\n", "") === title);
+}
+
 export function bookLayoutKey(book: BookData, title = book.title, editor = book.editor): string {
   const parsedNotes = parseEditorNotes(book.editorNotes);
   return JSON.stringify({
     title,
+    ...(book.coverTitle ? { coverTitle: book.coverTitle } : {}),
     editor,
     productionLayoutVersion: book.productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
     works: book.works.map(work => [work.id, editionBibliography(work), work.xhtmlUrl]),
@@ -163,6 +172,7 @@ function parseDraft(saved: string): BookDraftReadResult {
     !Array.isArray(rawData.works) || data.works.length > 100 ||
     !data.works.every(isBookWork) ||
     typeof data.title !== "string" ||
+    (data.coverTitle !== undefined && (typeof data.coverTitle !== "string" || data.coverTitle.replaceAll("\n", "") !== data.title)) ||
     typeof data.editor !== "string" ||
     productionLayoutVersion === null ||
     (data.coverStyle !== "classic" && data.coverStyle !== "free" && data.coverStyle !== "botanical") ||

@@ -682,6 +682,7 @@ export default function OrderPage() {
             editor: book.editor,
             coverStyle: book.coverStyle,
             coverColor: book.coverColor,
+            ...(book.coverTitle ? {coverTitle:book.coverTitle} : {}),
             ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
             productionLayoutVersion: book.productionLayoutVersion,
             works: book.works.map(({ id, title, author, cardUrl, textUrl, xhtmlUrl }) => ({ id, title, author, cardUrl, textUrl, xhtmlUrl })),
@@ -695,6 +696,7 @@ export default function OrderPage() {
             editor: book.editor,
             coverStyle: book.coverStyle,
             coverColor: book.coverColor,
+            ...(book.coverTitle ? {coverTitle:book.coverTitle} : {}),
             ...(book.editorNotes ? { editorNotes: book.editorNotes } : {}),
             works: book.works.map(({ id, xhtmlUrl }) => ({ id, expectedXhtml: xhtmlUrl })),
           },
@@ -1018,7 +1020,7 @@ export default function OrderPage() {
 
       {!privateStagingTestMode && step === "form" ? (
         <section className={styles.mini} aria-label="注文する本">
-          {declaredPageCount && <CoverFrontPreview title={book.title} editor={book.editor} coverStyle={book.coverStyle} coverColor={book.coverColor} pageCount={declaredPageCount} className="w-16 shrink-0 sm:w-20" />}
+          {declaredPageCount && <CoverFrontPreview title={book.title} editor={book.editor} coverStyle={book.coverStyle} coverTitle={book.coverTitle} coverColor={book.coverColor} pageCount={declaredPageCount} className="w-16 shrink-0 sm:w-20" />}
           <div className="min-w-0">
             <h2>{book.title}</h2>
             <p className="text-sm">{edition ? edition.pages+"ページ・" : !SERVER_PREPRINT && declaredPageCount ? declaredPageCount+"ページ（プレビュー）・" : null}{book.works.length}作品</p>

@@ -10,15 +10,16 @@ type Props = {
   title: string;
   editor: string;
   coverStyle: BookData["coverStyle"];
+  coverTitle?: string;
   coverColor: BookData["coverColor"];
   pageCount: number;
 };
 
 const PREVIEW_RENDER_DEBOUNCE_MS = 160;
 
-export function CoverSpreadPreview({ title, editor, coverStyle, coverColor, pageCount }: Props) {
+export function CoverSpreadPreview({ title, coverTitle, editor, coverStyle, coverColor, pageCount }: Props) {
   const [retry, setRetry] = useState(0);
-  const key = JSON.stringify([title, editor, coverStyle, coverColor, pageCount]) + ":" + retry;
+  const key = JSON.stringify([title, coverTitle, editor, coverStyle, coverColor, pageCount]) + ":" + retry;
   const [preview, setPreview] = useState<{ key: string; url?: string; failed?: string } | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewUrlsRef = useRef(new Set<string>());
@@ -27,7 +28,7 @@ export function CoverSpreadPreview({ title, editor, coverStyle, coverColor, page
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
-      void createSpreadCoverPreviewBlob({ title, editor, coverStyle, coverColor }, pageCount).then((blob) => {
+      void createSpreadCoverPreviewBlob({ title, coverTitle, editor, coverStyle, coverColor }, pageCount).then((blob) => {
         if (!active) return;
         const objectUrl = URL.createObjectURL(blob);
         const previousUrl = previewUrlRef.current;
@@ -48,7 +49,7 @@ export function CoverSpreadPreview({ title, editor, coverStyle, coverColor, page
       active = false;
       window.clearTimeout(timer);
     };
-  }, [title, editor, coverStyle, coverColor, pageCount, key]);
+  }, [title, coverTitle, editor, coverStyle, coverColor, pageCount, key]);
 
   useEffect(() => () => {
     for (const url of previewUrlsRef.current) URL.revokeObjectURL(url);

@@ -9,6 +9,7 @@ type Props = {
   title: string;
   editor: string;
   coverStyle: BookData["coverStyle"];
+  coverTitle?: string;
   coverColor: BookData["coverColor"];
   pageCount: number;
   className?: string;
@@ -16,8 +17,8 @@ type Props = {
 
 const PREVIEW_RENDER_DEBOUNCE_MS = 160;
 
-export function CoverFrontPreview({ title, editor, coverStyle, coverColor, pageCount, className = "" }: Props) {
-  const previewKey = JSON.stringify([title, editor, coverStyle, coverColor, pageCount]);
+export function CoverFrontPreview({ title, coverTitle, editor, coverStyle, coverColor, pageCount, className = "" }: Props) {
+  const previewKey = JSON.stringify([title, coverTitle, editor, coverStyle, coverColor, pageCount]);
   const [preview, setPreview] = useState<{ key: string; url?: string; failed?: boolean } | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const previewUrlsRef = useRef(new Set<string>());
@@ -25,7 +26,7 @@ export function CoverFrontPreview({ title, editor, coverStyle, coverColor, pageC
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
-      void createFrontCoverPreviewBlob({ title, editor, coverStyle, coverColor }, pageCount).then((blob) => {
+      void createFrontCoverPreviewBlob({ title, coverTitle, editor, coverStyle, coverColor }, pageCount).then((blob) => {
         if (!active) return;
         const objectUrl = URL.createObjectURL(blob);
         const previousUrl = previewUrlRef.current;
@@ -46,7 +47,7 @@ export function CoverFrontPreview({ title, editor, coverStyle, coverColor, pageC
       active = false;
       window.clearTimeout(timer);
     };
-  }, [title, editor, coverStyle, coverColor, pageCount, previewKey]);
+  }, [title, coverTitle, editor, coverStyle, coverColor, pageCount, previewKey]);
 
   useEffect(() => () => {
     for (const url of previewUrlsRef.current) URL.revokeObjectURL(url);

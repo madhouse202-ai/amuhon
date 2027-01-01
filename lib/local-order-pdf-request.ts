@@ -1,4 +1,4 @@
-import { MAX_BOOK_BYTES, metadataLimit, AOZORA_TEXT_STYLES, type BookData, type BookWork } from "./book.ts";
+import { validCoverTitle, MAX_BOOK_BYTES, metadataLimit, AOZORA_TEXT_STYLES, type BookData, type BookWork } from "./book.ts";
 import { parseAozoraCommercialRightsSnapshot } from "./aozora-commercial-rights-schema.ts";
 import {
   CURRENT_BODY_LAYOUT_VERSION,
@@ -51,7 +51,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
   const productionLayoutVersion = parseBodyLayoutVersion(source.productionLayoutVersion);
   const editorNotes = parseEditorNotes(source.editorNotes);
   if (!editorNotes.ok) return null;
-  if (!title || !editor ||
+  if (!title || !editor || !validCoverTitle(source.coverTitle, title) ||
       (source.coverStyle !== "classic" && source.coverStyle !== "free" && source.coverStyle !== "botanical") ||
       (source.coverColor !== "red" && source.coverColor !== "blue" && source.coverColor !== "green") ||
       productionLayoutVersion === null ||
@@ -118,6 +118,7 @@ export function parseLocalOrderPdfRequest(input: unknown): LocalOrderPdfRequest 
     editor,
     coverStyle: source.coverStyle,
     coverColor: source.coverColor,
+    ...(source.coverTitle ? { coverTitle: source.coverTitle } : {}),
     ...(editorNotes.value ? { editorNotes: editorNotes.value } : {}),
     productionLayoutVersion: productionLayoutVersion ?? CURRENT_BODY_LAYOUT_VERSION,
     works,

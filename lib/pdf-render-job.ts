@@ -37,7 +37,7 @@ export function parsePdfRenderJob(value: unknown): PdfRenderJob | null {
   if (!parsed) return null;
   const rawBook = value.book;
   if (!isRecord(rawBook) || !hasOnlyKeys(rawBook, new Set([
-    "title", "editor", "coverStyle", "coverColor", "productionLayoutVersion", "works", "editorNotes",
+    "title", "coverTitle", "editor", "coverStyle", "coverColor", "productionLayoutVersion", "works", "editorNotes",
     "coverPaperCode", "coverSpineWidthMm", "coverSpineWidthPageCount", "coverSpineWidthConfirmed",
   ]))) return null;
 
