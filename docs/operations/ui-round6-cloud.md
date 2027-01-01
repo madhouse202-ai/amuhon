@@ -184,3 +184,9 @@ Vercel APIで対象チームHobby・閲覧プロジェクト0、Preview・環境
 対象チーム madhouse202-7974 のBillingで支払方法未登録を確認。Pro単体（Token Passなし、CDN追加0、即時20 USD、以降月20 USD＋超過・適用税）を選択した段階。契約未送信。運営者がChromeで支払い情報を入力する必要あり。追加契約・起動・デプロイなし。
 月間概算は上表の各セル両側にPro基本20 USDを加算。購入率10/30/50%・各規模を通じ、30冊で20.16–21.06 / 20、100冊で20.53–23.53 / 20、300冊で21.58–30.60 / 20–25.38 USD（Cloud Run無料枠前 / 全枠利用可能時）。Vercel超過、CDN段階変更、税、前述の周辺費は別。実請求未確認。
 次回は契約状態を再照合し、Pro反映後にSpend Managementの通知・超過・停止条件、追加オプションを確認。Git連携時の本番自動公開を防ぎ、Preview認証・staging専用変数・WIFを限定設定後、Web即時起動とスマホ本棚を検証する。
+## ef5cc13以後のPreview構築
+運営者がPro、月5 USD追加予算と通知・停止設定を完了。チームPro・既存プロジェクト0を確認。まずGit未接続のamuhon-stagingを作成し保護状態を確認。本番デプロイなし。
+amuhon-staging作成済。Vercel Authentication enabled / preview。未デプロイ。次にCLI認証有無・WIF接続条件を確認。
+Scheduler3件PAUSED、直近sxjsg成功、既存WIF poolなし。Vercel側のGitHub namespaceは0件。専用プロジェクトのteam issuer有効化、専用pool/providerをチーム・プロジェクトID・preview subject一致限定で構成する。
+Vercel team issuer設定要求成功。GCP amuhon-vercel-preview / vercel作成済み。次に条件を再読し専用Jobだけに起動権限を付与。CLI未ログインのため秘密値登録には端末認証が必要。
+providerの条件、issuer、subject mapping、ACTIVEを照合しamuhon-preprintのみにroles/run.invoker付与済み。長期鍵なし。実トークン交換と自動起動は未検証。次はCLI認証、Preview限定の変数登録と保護確認。
