@@ -1,3 +1,4 @@
 # UI改善 第7弾（99283dc起点）
 A 権利一覧RPCはstaging 17,352件、JSONB 1,943,431 bytes。pg_stat_statements 144回平均4262ms 最大7683ms、前回discover 14.43秒。過去の500は汎用ログだけで原因断定不可。台帳だけ20秒、公式一覧と並列、失敗段階の記録、ブラウザーは同一進行中通信だけ共有し30秒制限・一時障害時1回再試行。失敗時も照合必須。react-server条件でworks-catalog-route（台帳503含む）、catalog-request合格。次はB、ブラウザーはCと統合。D最新版資料待ち。
 B lib/aozora-{text,gaiji-images}.ts・book-layout、public/aozora-gaiji SVG、aozora API・create・final、scripts/scan-editions.mjs。青空文庫60556_78257凡例の上欄符号を一枠に描画。6本文のうち060556/061619の該当未解決各1→0、フォント要確認2、画像等1、注記3、未解決等1（000456、重複あり）。17,306件中書誌制限8。静的検査は品質保証ではない。全本文はローカルID.html一式待ち。tests/edition-symbol、aozora-text 26合格（APIの二重組版を避け同じpagesから判定・計数することを検査）。Worker同期と印刷実証未了。次はC。
+C1–7 app/create/page.tsx・bookshelf.module.css 60:40、8冊×3段、目次の持ち手と挿入線、上下キー、削除前確認、目録圧縮。tmp/shelf7.mjs 合成ブラウザー試験で500→自動再試行、24冊、4タブ、五十音、並べ替え、保存・再読込、編者文と表紙遷移合格。1440/1366/1280/768/390/320横溢れなし。低い画面ではページ縦スクロール。実機未確認。次は表紙改行と注文版の照合。

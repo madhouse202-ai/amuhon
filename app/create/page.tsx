@@ -350,12 +350,19 @@ function SelectedBookPanel({
   editorNotes?: EditorNotesV1;
   estimates: Record<string, PageEstimate>;
   canEdit: boolean;
-  onMove: (index: number, direction: "up" | "down") => void;
+  onMove: (index: number, to: number) => void;
   onRemove: (id: string) => void;
   onRetry: (work: Work) => void;
   onCreateBook: () => void;
   headingId: string;
 }) {
+  const [drag, setDrag] = useState<{id: string; slot: number} | null>(null);
+  const [announcement, announce] = useState("");
+  const move = (from: number, to: number) => {
+    if (!canEdit || !works[to] || from === to) return;
+    onMove(from, to);
+    announce(`${works[from].title}を${to+1}番目に移動しました`);
+  };
   const values = works.map((work) => estimates[work.id]);
   const bodyPageCounts = values.map((estimate) =>
     estimate?.status === "ready" && typeof estimate.pages === "number" && Number.isInteger(estimate.pages) && estimate.pages > 0
@@ -375,6 +382,7 @@ function SelectedBookPanel({
         <h2 id={headingId} className="text-xl font-bold">あなたの本</h2>
         <span className="text-sm text-stone-500">{works.length}作品</span>
       </div>
+      <span role="status" className="sr-only">{announcement}</span>
       {works.length === 0 ? (
         <p className="mt-4 text-sm text-stone-500">本棚から作品を選ぶと、ここに並びます。</p>
       ) : (
@@ -383,20 +391,46 @@ function SelectedBookPanel({
             const estimate = estimates[work.id] ?? { status: "idle" as const };
             const estimatedBodyPages = bodyPageCounts[index];
             return (
-              <li key={work.id} className="flex items-center justify-between gap-2 py-2">
-                <div className="min-w-0 [overflow-wrap:anywhere]">
+              <li key={work.id} className="flex items-center gap-1"
+                data-dragging={drag?.id === work.id}
+                data-drop={drag?.slot === index ? "before" : drag?.slot === works.length && index === works.length-1 ? "after" : undefined}>
+                <button type="button" className={styles.handle} disabled={!canEdit || works.length < 2}
+                  aria-label={`${work.title}の収録順を変更（ドラッグまたは上下キー）`}
+                  title="ドラッグまたは上下キーで移動"
+                  onKeyDown={e=>{
+                    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                    e.preventDefault();
+                    move(index,index+(e.key === "ArrowUp" ? -1 : 1));
+                  }}
+                  onPointerDown={e=>{
+                    if (!e.isPrimary || e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDrag({id:work.id,slot:index});
+                  }}
+                  onPointerMove={e=>{
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId) || drag?.id !== work.id) return;
+                    const list = e.currentTarget.closest("ol")!;
+                    const slot = Array.from(list.children).findIndex(item=>{
+                      const rect = item.getBoundingClientRect();
+                      return e.clientY < rect.top + rect.height / 2;
+                    });
+                    setDrag({id:work.id,slot:slot < 0 ? works.length : slot});
+                  }}
+                  onLostPointerCapture={()=>setDrag(null)}
+                  onPointerUp={e=>{
+                    if (drag?.id === work.id && e.currentTarget.hasPointerCapture(e.pointerId))
+                      move(index,drag.slot > index ? drag.slot-1 : drag.slot);
+                    setDrag(null);
+                  }}>⠿</button>
+                <div className="min-w-0 flex-1 pl-6 [overflow-wrap:anywhere]">
                   <p className={styles.entry}><span>{index + 1}.</span>{work.title}</p>
-                  <p className="mt-1 break-words text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
-                  <p className="mt-1 text-xs text-stone-600">
+                  <p className="text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}　
                     {estimate.status === "preparing" ? "製本準備中・別の作品をお選びください" : estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
                     {estimatedBodyPages === null && (estimate.status === "error" || estimate.status === "ready") && <button type="button" onClick={() => onRetry(work)} className="ml-2 min-h-8 underline underline-offset-2">再計算</button>}
                   </p>
                 </div>
-                <div className={`${styles.controls} grid shrink-0 grid-cols-2 gap-1`}>
-                  <button type="button" onClick={() => onMove(index, "up")} disabled={!canEdit || index === 0} aria-label={`${work.title}を上へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↑</button>
-                  <button type="button" onClick={() => onMove(index, "down")} disabled={!canEdit || index === works.length - 1} aria-label={`${work.title}を下へ移動`} className="min-h-11 min-w-11 rounded-lg bg-stone-100 text-sm disabled:opacity-35">↓</button>
-                  <button type="button" onClick={() => onRemove(work.id)} disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="col-span-2 min-h-11 rounded-lg text-sm text-stone-600 disabled:opacity-50">削除</button>
-                </div>
+                <button type="button" onClick={() => { if (window.confirm(`「${work.title}」を目次から外しますか？`)) onRemove(work.id); }}
+                  disabled={!canEdit} aria-label={`${work.title}を本から削除`} className="min-h-11 min-w-11 text-sm text-stone-600">削除</button>
               </li>
             );
           })}
@@ -533,7 +567,7 @@ export default function CreatePage() {
   const [pageEstimates, setPageEstimates] = useState<Record<string, PageEstimate>>({});
   const [editorNotesValid, setEditorNotesValid] = useState(true);
   const estimatedSelectedIdsRef = useRef(new Set<string>());
-  const [capacity,setCapacity] = useState(12);
+  const [capacity,setCapacity] = useState(8);
   const [caption,setCaption] = useState("");
   const shelfRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -542,7 +576,7 @@ export default function CreatePage() {
     const observer = new ResizeObserver(([entry]) => {
       const width = entry.contentRect.width;
       const minWidth = width < 440 ? 56 : 53;
-      setCapacity(Math.max(1, Math.floor((width + 4) / minWidth)));
+      setCapacity(Math.min(8, Math.max(1, Math.floor((width + 4) / minWidth))));
     });
     observer.observe(shelf);
     return () => observer.disconnect();
@@ -799,30 +833,11 @@ export default function CreatePage() {
     );
   };
 
-  const moveWork = (
-    index: number,
-    direction: "up" | "down"
-  ) => {
-    const newWorks = [...selectedWorks];
-
-    if (direction === "up" && index > 0) {
-      [newWorks[index - 1], newWorks[index]] = [
-        newWorks[index],
-        newWorks[index - 1],
-      ];
-    }
-
-    if (
-      direction === "down" &&
-      index < newWorks.length - 1
-    ) {
-      [newWorks[index], newWorks[index + 1]] = [
-        newWorks[index + 1],
-        newWorks[index],
-      ];
-    }
-
-    setSelectedWorks(newWorks);
+  const moveWork = (index: number, to: number) => {
+    if (index === to || to < 0 || to >= selectedWorks.length) return;
+    const next = [...selectedWorks];
+    next.splice(to, 0, ...next.splice(index, 1));
+    setSelectedWorks(next);
   };
 
   const isSelected = (id: string) => {
@@ -906,7 +921,7 @@ export default function CreatePage() {
 
 
         {/* 本棚からの選書を基本にし、検索も同じ画面から使えるようにする */}
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_clamp(18rem,25vw,23rem)]">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className={mobileBookOpen ? "hidden lg:block" : "min-w-0"}>
         <section className="mt-0" aria-labelledby="work-discovery-heading">
           <h2 id="work-discovery-heading" className="sr-only">本棚から探す</h2>
@@ -974,7 +989,7 @@ export default function CreatePage() {
                                   onMouseEnter={()=>setCaption(fullTitle)} onMouseLeave={()=>setCaption("")}
                                   onFocus={()=>setCaption(fullTitle)} onBlur={()=>setCaption("")}
                                   className={styles.spine} data-wide={Array.from(work.title).length > 9}
-                                  style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(50dvh - 164px, 46vw), 244px) - ${style.height}px)` }}
+                                  style={{ backgroundColor: style.backgroundColor, height: `calc(clamp(136px, min(33dvh - 116px, 46vw), 220px) - ${style.height}px)` }}
                                 >
                                   {selected && <span aria-hidden="true" className="absolute left-0 top-0 z-10 grid size-4 place-items-center rounded-full bg-white text-xs font-bold text-emerald-900 shadow">✓</span>}
                                   <span aria-hidden="true" title={displayAuthor} className="spine-line shrink-0 text-right text-xs text-[#fff5dc]">{displayAuthor}</span>
@@ -1015,8 +1030,7 @@ export default function CreatePage() {
                           className={styles.author}
                         >
                           <strong>{formatAozoraAuthorDisplayName(shelf.author)}</strong>
-                          <span>{shelf.sampleTitles.slice(0, 2).join("・")}</span>
-                          <span className={styles.count}>収録作品数：{shelf.workCount} 作品<span>作品を見る ›</span></span>
+                          <span className={styles.count}>{shelf.workCount}作品<span>作品を見る ›</span></span>
                         </button>
                     ))}
                     </div>

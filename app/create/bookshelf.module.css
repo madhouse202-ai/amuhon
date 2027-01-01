@@ -146,14 +146,17 @@
 .selection > div:first-child { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .selection ol { margin-top: 0; }
 .selection li { border-color: var(--border); }
-.selection li { align-items: flex-start; padding-block: 12px; }
-.selection li > div:first-child { padding-left: 1.45rem; }
-.entry { position: relative; font: 500 18px/1.45 var(--serif); overflow-wrap: anywhere; }
+.selection li { padding-block: 4px; }
+.selection li[data-dragging="true"] { background: #eee6d2; }
+.selection li[data-drop="before"] { box-shadow: inset 0 3px #505b32; }
+.selection li[data-drop="after"] { box-shadow: inset 0 -3px #505b32; }
+.handle { cursor: grab; touch-action: none; user-select: none; font: 22px/1 sans-serif; min-width: 44px; min-height: 44px; color: #675e4e; }
+.handle:active { cursor: grabbing; }
+.handle:disabled { opacity: .35; }
+.entry { position: relative; font: 500 17px/1.3 var(--serif); overflow-wrap: anywhere; }
 .entry span { position: absolute; right: 100%; padding-right: 5px; font: 16px/1.6 "Zen Maru Gothic", sans-serif; }
-.controls button { border-radius: 4px; }
 .summary p { font-variant-numeric: tabular-nums; }
 .selection li p:not(:first-child), .selection :global(.text-stone-500) { font-size: 13px; color: #5c554c; }
-.controls button:nth-child(-n+2) { background: #efe5d3; font-size: 18px; }
 .selection li button:enabled:hover { background: #e7d8be; }
 .summary {
   position: sticky;
@@ -198,10 +201,10 @@
 
 @media (min-width: 1024px) {
   .row { justify-content: center; }
-  .spine { flex: 0 1 6.4%; min-width: 46px; }
-  .spine:nth-child(3n) { flex-basis: 6%; }
-  .spine:nth-child(5n) { flex-basis: 6.6%; }
-  .spine[data-wide="true"] { flex-basis: 7.6%; min-width: min(58px, 7.6%); }
+  .spine { flex: 0 1 12%; min-width: 46px; }
+  .spine:nth-child(3n) { flex-basis: 11%; }
+  .spine:nth-child(5n) { flex-basis: 12.5%; }
+  .spine[data-wide="true"] { flex-basis: 14%; min-width: min(58px, 14%); }
 }
 .catalogue, .search {
   margin-top: 16px;
@@ -247,17 +250,18 @@
 .index button:enabled:hover { border-color: #535d48; }
 .index button[aria-pressed="true"] { background: #535d48; color: white; }
 .index button:focus-visible { z-index: 1; }
-.authors { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); gap: 12px; }
+.authors { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,214px),1fr)); gap: 4px 12px; }
 .author, .work {
   min-width: 0;
-  padding: 16px;
+  padding: 12px;
   text-align: left;
   overflow-wrap: anywhere;
   background: #fffbf3;
   border: 1px solid var(--border);
   border-radius: 6px;
 }
-.author { display: flex; flex-direction: column; gap: 8px; }
+.author { display: flex; flex-direction: column; gap: 2px; border: 0; border-radius: 0; border-bottom: 1px solid var(--border); padding: 8px 4px; background: transparent; }
+.authors .author strong { font-size: 18px; }
 .author:hover { background: #f4eedf; border-color: #978868; }
 .author strong, .work h3 {
   border-left: 3px solid #cbbe98;
@@ -268,8 +272,7 @@
 .author .count {
   margin-top: auto;
   width: 100%;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+  padding-left: 13px;
   color: #394331;
 }
 .work { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
