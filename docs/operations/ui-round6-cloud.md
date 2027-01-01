@@ -208,3 +208,12 @@ Standard Protection有効。初回匿名 /、/create、/api/orders 302、/とAPI
 Preview pw1kijwza受付。ビルド結果確認後、ORDER_APP_ORIGIN用のPreview専用aliasの保護を検査。
 Preview dpl_D748w8hRafYHkx2daHeXWAmBqzZh READY、固有URL匿名3経路302。Productionに触れず、このPreviewにのみ注文Originと同じ専用vercel.app aliasを割り当てる。
 Preview https://amuhon-stg-e6f623d-madhouse202-7974.vercel.app 匿名3経路302、/と/api/ordersはログイン転送を確認。CLI認証後200・405。短期OIDCあり。次は既存ブラウザー試験をPreview専用で実行。
+staging ready10 failed1 待機0。保護されたPreviewで地獄変1作品を新規1回、ブラウザーからのみ生成依頼予定。手動起動なし。
+Preview web8a /create 200、/api/works 500（iad1、SELLABLE_CATALOG_LOOKUP_FAILED）、選書前停止、注文・起動0。権利照合を維持してAPI再照会。
+browse=discover再照会200（14.43秒）。登録前のため同じweb8a試験を再開。
+web8a地獄変・植物版画緑。02:24:02.480 UTC決定、02.918 /final、購入不可、15.352注文201 b385a3b2-3ab2-4dca-a2ca-cad19465c7ce、16.278 queued。再登録禁止。
+中断後web8aの既存試験終了0を回収。注文1件・wake_count 1・attempts 1・ready、両hashあり、稼働待機0。02:24:54.736検査完了、58.861 filesVerified・priceConsistent true、58.900購入ボタン表示。52ページ1980円、決定から56.42秒（/final応答から55.98秒）。次は同じプロファイルと注文ID限定で再読込、配送先ダミー、Stripe test画面遷移のみ。
+amuhon-preprint-vm45p 02:24:20.465～02:25:03.940 UTC、43.475秒、1成功。注文登録→実行開始5.33秒。/Jobs.RunJobログで同実行名とamuhon-vercel-previewを同時確認（principalSubject直読では判定不可）。WIF ACTIVE・専用Job IAM対象一致、全Scheduler PAUSED。Storage PDF 1438738、PNG 9608753 bytes。web8a復元で通信断から復旧・再読込・ダミー配送先確定。復元時のfinalAt未設定タイマーは集計対象外。
+最終確認でタイムアウト、決済試行0件。12変数にSTRIPE_WEBHOOK_SECRETがなく、stripe-mode.tsのreconcileでunknownとなる。既存のテスト環境の署名設定のみPreview sensitiveへ追加し同一ソースを再配備、既存注文を再開。Stripe側エンドポイント変更なし。
+Preview限定登録成功。設定反映のため同一ef63ea1をPreviewに再ビルドする。
+qoxvo899x受付。Web生成とWIF確認は完了。未完了は新ビルド保護確認、Preview alias切替、/orderからweb8aの保存済み配送先で最終確認・テストCheckout。
