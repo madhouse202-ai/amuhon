@@ -202,3 +202,9 @@ Vercel公式 https://vercel.com/docs/deployments/environments#first-deployment �
 初回dpl_D2x4CGiLbFPk8gzvzXUGawCcdurs READY。APIファイル一覧はconfig.jsonとstatic/404.htmlの2件のみ、alias 0、Production変数0。匿名GET /、/api/orders、/create は全て404。/の匿名応答は35バイトで配置した空404と一致し、認証前に配信された。ssoProtection.deploymentType=preview では初回Production固有URLが保護されていない。承認条件により本体配備前に停止。追加課金操作・Worker起動なし。
 次回はVercel AuthenticationのStandard Protection（production domains以外）を無償範囲で確認し、初回固有URLが匿名アクセスで認証を要求すること、aliasなしを実測してからPreviewへ。初回配置の再実行禁止。Web待ち時間・スマホ・WIFトークン交換は未測定。2 vCPU/4 GiB維持、先行生成保留、待機表示は後日。
 月額モデル例（USD、実契約・実請求とは区別）上表にVercel20、Supabase Pro 1プロジェクト25、Registry増分0.08を加算。Resend無料枠（月3000/日100以内）、Scheduler共用3件以内、Storage 100GB・Supabase転送250GB以内と仮定。販売30/100/300冊、購入率10～50%でCloud Run無料枠前45.24～46.14 / 45.61～48.61 / 46.66～55.68、同全枠あり45.08 / 45.08 / 45.08～50.46。500ページ3000回でPDF+PNGだけで月約40.4GB増、削除保留で累積。超過、追加DB、GCP転送、ドメイン、決済手数料、税等は別。https://supabase.com/pricing https://resend.com/pricing
+## ef63ea1以降
+Standard Protection変更承認。デプロイ1件・全12変数Preview限定・旧preview設定を確認。amuhon-stagingのみssoProtectionをall_except_custom_domainsに変更し初回固有URLを検査する。Productionドメインは対象外のため割り当てない。
+Standard Protection有効。初回匿名 /、/create、/api/orders 302、/とAPIの転送先はVercel認証。CLI認証後は双方404で空ページ一致。次にef63ea1追跡アプリだけを新規隔離ディレクトリから--target previewで配備。
+Preview pw1kijwza受付。ビルド結果確認後、ORDER_APP_ORIGIN用のPreview専用aliasの保護を検査。
+Preview dpl_D748w8hRafYHkx2daHeXWAmBqzZh READY、固有URL匿名3経路302。Productionに触れず、このPreviewにのみ注文Originと同じ専用vercel.app aliasを割り当てる。
+Preview https://amuhon-stg-e6f623d-madhouse202-7974.vercel.app 匿名3経路302、/と/api/ordersはログイン転送を確認。CLI認証後200・405。短期OIDCあり。次は既存ブラウザー試験をPreview専用で実行。
