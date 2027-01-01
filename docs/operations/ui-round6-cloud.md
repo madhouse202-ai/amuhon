@@ -190,3 +190,5 @@ amuhon-staging作成済。Vercel Authentication enabled / preview。未デプロ
 Scheduler3件PAUSED、直近sxjsg成功、既存WIF poolなし。Vercel側のGitHub namespaceは0件。専用プロジェクトのteam issuer有効化、専用pool/providerをチーム・プロジェクトID・preview subject一致限定で構成する。
 Vercel team issuer設定要求成功。GCP amuhon-vercel-preview / vercel作成済み。次に条件を再読し専用Jobだけに起動権限を付与。CLI未ログインのため秘密値登録には端末認証が必要。
 providerの条件、issuer、subject mapping、ACTIVEを照合しamuhon-preprintのみにroles/run.invoker付与済み。長期鍵なし。実トークン交換と自動起動は未検証。次はCLI認証、Preview限定の変数登録と保護確認。
+CLI認証待ちの間、Preview限定で非秘密のtestモード・決済前生成フラグ・WIF audienceを設定する。
+4変数すべてpreviewのみ登録成功、失敗0。本番未変更。Edge「Authorize App」でCLI認証待ち。認証後、stagingの許可した変数のみ転送し、ORDER_APP_ORIGINは実際の保護済みPreview URLと一致させる。
