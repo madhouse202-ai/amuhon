@@ -1649,6 +1649,7 @@ export default function FinalPage() {
           {process.env.NEXT_PUBLIC_AMUHON_PRIVATE_TEST_MODE === "true" && <p className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm">本人限定・staging／Stripe test modeです。一般公開・本番決済・印刷発注は行いません。</p>}
           {hasTextCompositionIssue && <section className="print-errors mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-sm text-amber-950" role="alert" aria-label="本文の印刷前確認">
             <p>本文に未解決の外字または列幅を超える欧文があるため、注文と印刷を停止しました。作品と該当箇所を確認してください。</p>
+            <p><Link href="/create" className="underline">選書に戻る</Link>と、ほかの作品を残して該当作品を外したり、別の版に替えたりできます。</p>
             <ul className="mt-2 list-disc space-y-1 pl-5">
               {compositionIssues.map((issue, index) => <li key={`${issue.workTitle}-${issue.page}-${issue.column}-${index}`}>
                 <strong>{issue.workTitle}</strong> · {issue.page}ページ目・{issue.column}列目 · {issue.reason}

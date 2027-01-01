@@ -167,6 +167,8 @@ export function decodeAozoraGaijiDescription(value: string): string | null {
   const normalized = value.normalize("NFKC").trim().replace(/^※/u, "").replace(/^[（(]|[）)]$/gu, "").trim();
   // 青空文庫・漢字外字注記辞書 https://www.aozora.gr.jp/gaiji_chuki/sa.html U+6F75
   if (/^「さんずい\+散」(?:、\d+-\d+)?$/u.test(normalized)) return "潵";
+  // WHITE RECTANGLE + COMBINING LONG VERTICAL LINE OVERLAY. Not a square.
+  if (/^垂直二等分線のある白い長方形(?:、\d+-\d+)?$/u.test(normalized)) return "▭\u20d2";
   return decodeCodePoint(normalized) ?? decodeAozoraJisX0213FaceCell(normalized) ?? decodeAccentDescription(normalized);
 }
 

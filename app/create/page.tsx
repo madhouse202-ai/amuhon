@@ -20,7 +20,7 @@ import type { DraftSaveState } from "@/lib/use-book-draft-autosave";
 
 type WorkContributor = { name: string; role: string; reading?: string };
 type Work = Omit<BookWork, "contributors"> & { contributors?: WorkContributor[] };
-type PageEstimate = { status: "idle" | "loading" | "ready" | "error"; pages?: number };
+type PageEstimate = { status: "idle" | "loading" | "ready" | "preparing" | "error"; review?: boolean; pages?: number };
 type AuthorShelf = { personId: string; author: string; workCount: number; sampleTitles: string[] };
 type ListPage = { nextOffset: number; hasMore: boolean };
 
@@ -195,11 +195,11 @@ function KanaIndex({
   );
 }
 
-const pageEstimateCache = new Map<string, number>();
-const pageEstimateRequests = new Map<string, Promise<number>>();
+const pageEstimateCache = new Map<string, PageEstimate>();
+const pageEstimateRequests = new Map<string, Promise<PageEstimate>>();
 let pageEstimateQueue = Promise.resolve();
 
-function getPageEstimate(work: Work): Promise<number> {
+function getPageEstimate(work: Work): Promise<PageEstimate> {
   const cached = pageEstimateCache.get(work.xhtmlUrl);
   if (cached !== undefined) return Promise.resolve(cached);
   const pending = pageEstimateRequests.get(work.xhtmlUrl);
@@ -214,8 +214,11 @@ function getPageEstimate(work: Work): Promise<number> {
     if (!response.ok || !Number.isInteger(result.pageCount) || result.pageCount < 1) {
       throw new Error(result.error ?? "ページ数を計算できませんでした。");
     }
-    pageEstimateCache.set(work.xhtmlUrl, result.pageCount);
-    return result.pageCount as number;
+    const estimate: PageEstimate = result.readiness === "preparing"
+      ? { status: "preparing" }
+      : { status: "ready", pages: result.pageCount, review: result.readiness === "review" };
+    pageEstimateCache.set(work.xhtmlUrl, estimate);
+    return estimate;
   });
   pageEstimateRequests.set(work.xhtmlUrl, request);
   pageEstimateQueue = request.then(() => undefined, () => undefined);
@@ -227,8 +230,9 @@ function getPageEstimate(work: Work): Promise<number> {
 }
 
 function PageEstimateLabel({ estimate, onRetry }: { estimate: PageEstimate; onRetry: () => void }) {
+  if (estimate.status === "preparing") return <p className="text-sm text-amber-900" role="status">製本準備中です。別の版または作品をお選びください。</p>;
   if (estimate.status === "loading") return <p className="mt-2 text-sm text-stone-500" role="status">ページ数を計算中…</p>;
-  if (estimate.status === "ready") return <p className="mt-2 text-sm text-stone-600">本文確認済み：約{estimate.pages}ページ</p>;
+  if (estimate.status === "ready") return <p className="mt-2 text-sm text-stone-600">{estimate.review ? "仕上がりの確認が必要です。" : ""}本文：約{estimate.pages}ページ</p>;
   if (estimate.status === "error") {
     return <p className="mt-2 text-sm text-amber-800" role="status">一時取得失敗：本文とページ数を確認できませんでした。<button type="button" className="ml-2 underline" onClick={onRetry}>再試行</button></p>;
   }
@@ -384,7 +388,7 @@ function SelectedBookPanel({
                   <p className={styles.entry}><span>{index + 1}.</span>{work.title}</p>
                   <p className="mt-1 break-words text-xs text-stone-600">{formatAozoraAuthorDisplayName(work.author) || "作者情報なし"}</p>
                   <p className="mt-1 text-xs text-stone-600">
-                    {estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
+                    {estimate.status === "preparing" ? "製本準備中・別の作品をお選びください" : estimatedBodyPages !== null ? `本文：約${estimatedBodyPages}ページ` : estimate.status === "error" || estimate.status === "ready" ? "本文ページ数を確認できません" : "本文ページ数を計算中…"}
                     {estimatedBodyPages === null && (estimate.status === "error" || estimate.status === "ready") && <button type="button" onClick={() => onRetry(work)} className="ml-2 min-h-8 underline underline-offset-2">再計算</button>}
                   </p>
                 </div>
@@ -405,7 +409,7 @@ function SelectedBookPanel({
           ? <>本文合計：約{finishedLayout.bodyPageCount}ページ<br />仕上がり予想ページ数：約{finishedLayout.totalPageCount}ページ</>
           : works.length ? `本文・仕上がりページ数を確認中（残り${unresolved}作品）` : "作品を選ぶと本文合計と仕上がり予想ページ数を表示します。"}
       </p>
-      <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit} className={styles.primary}>表紙を作る</button>
+      <button type="button" onClick={onCreateBook} disabled={works.length === 0 || !canEdit || works.some(work => estimates[work.id]?.status === "preparing")} className={styles.primary}>表紙を作る</button>
       </div>
     </section>
   );
@@ -709,7 +713,7 @@ export default function CreatePage() {
       return { ...current, [work.id]: { status: "loading" } };
     });
     void getPageEstimate(work).then(
-      (pages) => setPageEstimates((current) => ({ ...current, [work.id]: { status: "ready", pages } })),
+      (estimate) => setPageEstimates((current) => ({ ...current, [work.id]: estimate })),
       () => setPageEstimates((current) => ({ ...current, [work.id]: { status: "error" } })),
     );
   }, []);
@@ -832,7 +836,7 @@ export default function CreatePage() {
       return;
     }
 
-    if (!editorNotesValid) return;
+    if (!editorNotesValid || selectedWorks.some(work => pageEstimates[work.id]?.status === "preparing")) return;
     if (!flushDraft({ ...draft, works: selectedWorks })) return;
     router.push("/cover");
   };

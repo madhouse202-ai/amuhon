@@ -1,7 +1,7 @@
 
 import { NextResponse } from "next/server.js";
 import { timingSafeEqual } from "node:crypto";
-import { estimateBodyPageCount } from "../../../lib/book-layout.ts";
+import { hasUnresolvedAozoraText, splitAozoraTextIntoPages } from "../../../lib/book-layout.ts";
 import { resolveAozoraEditionByXhtmlUrl } from "../../../lib/aozora-edition.ts";
 import { AOZORA_ATTRIBUTION_NOTICE, createAozoraCommercialRightsSnapshot, isAozoraSaleCandidate } from "../../../lib/aozora-commercial-rights.ts";
 import { editionEncoding, extractEditionText } from "../../../lib/aozora-body.ts";
@@ -119,7 +119,10 @@ export async function GET(request: Request) {
     }
 
     if (new URL(request.url).searchParams.get("estimate") === "1") {
-      return NextResponse.json({ pageCount: estimateBodyPageCount(text), sourceUrl, sourceSha256: edition.work.sourceSha256 }, { headers });
+      const pages = splitAozoraTextIntoPages(text, 1);
+      const readiness = hasUnresolvedAozoraText(pages) ? "preparing" :
+        /〔画像|［＃|\uFFFD/u.test(text) ? "review" : "checked";
+      return NextResponse.json({ pageCount: pages.length, readiness, sourceUrl, sourceSha256: edition.work.sourceSha256 }, { headers });
     }
 
     return NextResponse.json({

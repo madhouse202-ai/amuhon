@@ -396,7 +396,10 @@ test("Aozora HTML gaiji alt is preserved before generic tag stripping and API es
   const gaijiReplacement = parser.indexOf("text = replaceAozoraGaijiImages(text, decodeHtml)");
   assert.ok(gaijiReplacement >= 0 && gaijiReplacement < parser.indexOf("if (includeRuby)"), "gaiji images must be replaced before ruby extraction strips nested img tags");
   assert.ok(gaijiReplacement >= 0 && gaijiReplacement < parser.indexOf("text = stripTags(text)"));
-  assert.match(route, /estimateBodyPageCount\(text\)/u);
+  // Readiness and count must both use the same paginated body.
+  assert.match(route, /const pages = splitAozoraTextIntoPages\(text, 1\)/u);
+  assert.match(route, /pageCount: pages\.length, readiness/u);
+  assert.match(route, /hasUnresolvedAozoraText\(pages\)/u);
   assert.match(parser, /const protectedText = text\.replace/u);
   assert.match(parser, /AOZORA_NOTE_/u);
 });

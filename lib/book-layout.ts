@@ -93,6 +93,7 @@ export function splitMeasuredLatinWord(
 }
 
 export function unitCharacterCount(unit: LayoutUnit): number {
+  if (unit.gaijiImage) return 1;
   return Array.from(unit.text).length;
 }
 
@@ -217,6 +218,12 @@ function plainTextUnits(text: string, measureLatinWord?: LatinWordMeasurer): Lay
   };
   let cursor = 0;
   while (cursor < text.length) {
+    if (text.startsWith("▭\u20d2", cursor)) {
+      const symbol = text.slice(cursor, cursor + 2);
+      units.push({ type: "text", text: symbol, advanceEm: 1, gaijiImage: aozoraGaijiImageFallback(symbol)! });
+      cursor += symbol.length;
+      continue;
+    }
     const numeral = romanNumeralAt(text, cursor);
     if (numeral) {
       units.push({ type: "text", text: numeral, advanceEm: 1, kind: "tate-chu-yoko" });
