@@ -180,11 +180,21 @@ function toPublicWork(work: Work): PublicWork {
 async function loadSellableCatalog(): Promise<{ ready: boolean; works: Work[] }> {
   const config = getSupabaseServerConfig();
   if (!config) return { ready: false, works: [] };
-  const approval = await callOrderRpc(config, "get_amuhon_public_aozora_rights_work_ids_v1", {});
+  const started = Date.now();
+  const [approval, catalog] = await Promise.all([
+    callOrderRpc(config, "get_amuhon_public_aozora_rights_work_ids_v1", {}).catch(() => {
+      console.error("[works] ledger transport", Date.now() - started);
+      throw new Error("rights_ledger_unavailable");
+    }),
+    resolveAozoraRightsCatalog().catch(() => {
+      console.error("[works] official catalog", Date.now() - started);
+      throw new Error("catalog_unavailable");
+    }),
+  ]);
+  if (!approval.ok) console.error("[works] ledger status", approval.status);
   if (!approval.ok) throw new Error("rights_ledger_unavailable");
   const scope = parseAozoraSellableWorkFacts(approval.data);
   if (!scope) throw new Error("rights_ledger_response_invalid");
-  const catalog = await resolveAozoraRightsCatalog();
   return { ready: true, works: filterAozoraWorksByApprovedScope(catalog.works, scope) };
 }
 

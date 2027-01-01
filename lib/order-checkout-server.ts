@@ -35,7 +35,7 @@ export async function callOrderRpc(
     body: JSON.stringify(args),
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(10_000),
+    signal: AbortSignal.timeout(name === "get_amuhon_public_aozora_rights_work_ids_v1" ? 20_000 : 10_000),
   });
   const data = await response.json().catch(() => null) as Record<string, unknown> | null;
   return { ok: response.ok, status: response.status, data };

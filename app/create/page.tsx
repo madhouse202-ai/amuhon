@@ -1,4 +1,5 @@
 "use client";
+import { requestCatalog } from "../../lib/catalog-request";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
 import "@fontsource/zen-old-mincho/500.css";
@@ -548,7 +549,7 @@ export default function CreatePage() {
     setShelfError("");
     setIsLoadingShelf(true);
     try {
-      const response = await fetch("/api/works?browse=discover", { cache: "no-store" });
+      const response = await requestCatalog("/api/works?browse=discover");
       if (!response.ok) throw new Error("shelf_unavailable");
       const result = await response.json() as { works?: unknown };
       if (!Array.isArray(result.works)) throw new Error("shelf_invalid");
@@ -567,7 +568,7 @@ export default function CreatePage() {
     try {
       const params = new URLSearchParams({ browse: "discover" });
       if (shelfWorkIdsRef.current.length > 0) params.set("exclude", shelfWorkIdsRef.current.join(","));
-      const response = await fetch(`/api/works?${params.toString()}`, { cache: "no-store" });
+      const response = await requestCatalog(`/api/works?${params.toString()}`);
       if (!response.ok) throw new Error("shelf_unavailable");
       const result = await response.json() as { works?: unknown };
       if (!Array.isArray(result.works) || result.works.some((work) => !work || typeof work.id !== "string")) throw new Error("shelf_invalid");
@@ -589,7 +590,7 @@ export default function CreatePage() {
     try {
       const params = new URLSearchParams({ browse: "authors", offset: String(offset) });
       if (letter) params.set("letter", letter);
-      const response = await fetch(`/api/works?${params.toString()}`, { cache: "no-store" });
+      const response = await requestCatalog(`/api/works?${params.toString()}`);
       if (!response.ok) throw new Error("authors_unavailable");
       const result = await response.json() as { authors?: unknown; nextOffset?: unknown; hasMore?: unknown; availableLetters?: unknown };
       if (!Array.isArray(result.authors) || !Number.isSafeInteger(result.nextOffset) || typeof result.hasMore !== "boolean" || !Array.isArray(result.availableLetters) || !result.availableLetters.every((item) => typeof item === "string")) throw new Error("authors_invalid");
@@ -611,7 +612,7 @@ export default function CreatePage() {
     try {
       const params = new URLSearchParams({ browse: "works", offset: String(offset) });
       if (letter) params.set("letter", letter);
-      const response = await fetch(`/api/works?${params.toString()}`, { cache: "no-store" });
+      const response = await requestCatalog(`/api/works?${params.toString()}`);
       if (!response.ok) throw new Error("works_unavailable");
       const result = await response.json() as { works?: unknown; nextOffset?: unknown; hasMore?: unknown; availableLetters?: unknown };
       if (!Array.isArray(result.works) || !Number.isSafeInteger(result.nextOffset) || typeof result.hasMore !== "boolean" || !Array.isArray(result.availableLetters) || !result.availableLetters.every((item) => typeof item === "string")) throw new Error("works_invalid");
@@ -647,7 +648,7 @@ export default function CreatePage() {
     setIsLoadingAuthorWorks(true);
     try {
       const params = new URLSearchParams({ browse: "author", personId, offset: String(offset) });
-      const response = await fetch(`/api/works?${params.toString()}`, { cache: "no-store" });
+      const response = await requestCatalog(`/api/works?${params.toString()}`);
       if (!response.ok) throw new Error("author_unavailable");
       const result = await response.json() as { works?: unknown; nextOffset?: unknown; hasMore?: unknown };
       if (!Array.isArray(result.works) || !Number.isSafeInteger(result.nextOffset) || typeof result.hasMore !== "boolean") {
@@ -742,7 +743,7 @@ export default function CreatePage() {
     setSearched(false);
 
     try {
-      const response = await fetch(
+      const response = await requestCatalog(
         `/api/works?q=${encodeURIComponent(trimmedQuery)}`
       );
 
