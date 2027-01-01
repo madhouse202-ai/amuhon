@@ -1,5 +1,6 @@
 "use client";
 
+import { ShopFooter, ShopLinks } from "../shop-footer";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
 import { CoverFrontPreview } from "../cover-front-preview";
@@ -944,6 +945,7 @@ export default function OrderPage() {
         {filesSaved && SERVER_PREPRINT && <p role="status">{resumeMessage(checkoutSummary?.resumeState)}</p>}
         {filesSaved && (!DIRECT_UPLOAD_EXPERIMENT || privateStagingTestMode) && checkoutSummary?.canCheckout && confirmedPrice && (
           <>
+          <ShopLinks />
           {!privateStagingTestMode && <label className="mt-4 flex min-h-12 items-center gap-3 rounded-lg bg-stone-100 p-4">
             <input type="checkbox" className="size-5 shrink-0" required checked={accepted} onChange={event => setAccepted(event.target.checked)} />
             注文内容を確認し、発送・キャンセル・返品の条件に同意します
@@ -977,7 +979,7 @@ export default function OrderPage() {
               {saving ? "本の内容を確認中……" : "本の内容の確認を再試行"}
             </button>
           )}
-      </main></div>
+      </main><ShopFooter /></div>
     );
   }
 
@@ -1121,6 +1123,6 @@ export default function OrderPage() {
         </section>
       )}
       </>}
-    </main></div>
+    </main><ShopFooter /></div>
   );
 }

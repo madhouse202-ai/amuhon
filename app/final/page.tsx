@@ -1,5 +1,6 @@
 "use client";
 
+import { ShopFooter } from "../shop-footer";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
 import { PurchasePanel } from "./purchase-panel";
@@ -1764,6 +1765,7 @@ export default function FinalPage() {
             </div>
           ),
         )}
+      <ShopFooter />
       </main>
     </div>
   );

@@ -1,4 +1,5 @@
 "use client";
+import { ShopFooter } from "../shop-footer";
 import { requestCatalog } from "../../lib/catalog-request";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
@@ -1199,6 +1200,7 @@ export default function CreatePage() {
           </section>
         </div>
       )}
+      <div className="pb-32 lg:pb-0"><ShopFooter /></div>
     </main>
   );
 }

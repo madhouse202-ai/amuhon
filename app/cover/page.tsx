@@ -1,5 +1,6 @@
 "use client";
 
+import { ShopFooter } from "../shop-footer";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
 import bookshop from "../create/bookshelf.module.css";
@@ -240,6 +241,7 @@ export default function CoverPage() {
           </section>
         </div>
       </div>
+      <ShopFooter />
     </main>
   );
 }

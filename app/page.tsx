@@ -1,3 +1,4 @@
+import { ShopFooter } from "./shop-footer";
 import "@fontsource/shippori-mincho/500.css";
 import "@fontsource/zen-maru-gothic/400.css";
 import Image from "next/image";
@@ -85,7 +86,7 @@ export default function Home() {
         <p>名作の中から、あなたの一冊にふさわしい作品を見つけましょう。</p>
         <Link className={styles.action} href="/create">本棚を見る</Link>
       </section>
-      <footer>© 2026 編む本</footer>
+      <ShopFooter />
     </main>
   );
 }
