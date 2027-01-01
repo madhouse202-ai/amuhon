@@ -269,3 +269,22 @@ test("UI Geist fonts are self-hosted from the lockfile-pinned Next package witho
   assert.match(notice, /SIL Open Font License 1\.1/);
   assert.match(notice, /package-lock\.json/);
 });
+test("front title and reordered text survive the render boundary together", () => {
+  const job = structuredClone(validJob);
+  job.book.coverTitle = "試験\n本";
+  job.book.works.unshift({...book.works[0],id:"000016",title:"作品二",
+    cardUrl:"https://www.aozora.gr.jp/cards/000000/card16.html",
+    textUrl:"https://www.aozora.gr.jp/cards/000000/files/16_1.txt",
+    xhtmlUrl:"https://www.aozora.gr.jp/cards/000000/files/16_1.html"});
+  job.works.unshift({...validJob.works[0],id:"000016",title:"作品二",text:"第二の本文。"});
+  const parsed = parsePdfRenderJob(job);
+  assert.equal(parsed.book.title,"試験本");
+  assert.equal(parsed.book.coverTitle,job.book.coverTitle);
+  assert.deepEqual(parsed.book.works.map(w=>w.title),["作品二","作品一"]);
+  assert.deepEqual(parsed.works.map(w=>w.text),job.works.map(w=>w.text));
+  job.works.reverse();
+  assert.equal(parsePdfRenderJob(job),null);
+  job.works.reverse();
+  job.book.coverTitle = "試験\n別冊";
+  assert.equal(parsePdfRenderJob(job),null);
+});

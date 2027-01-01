@@ -17,7 +17,7 @@ export default async function Guide({ params }: { params: Promise<{ document: st
         <h1 className="mb-6 border-b border-[#d8c9b3] pb-4 text-2xl" style={{fontFamily:'"Shippori Mincho", serif'}}>
           {documents[document as keyof typeof documents]}
         </h1>
-        <p>現在、掲載の準備をしています。</p>
+        <p>検証用ページです。現在、掲載の準備をしています。</p>
       </main>
       <ShopFooter />
     </div>
