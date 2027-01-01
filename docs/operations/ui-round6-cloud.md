@@ -192,3 +192,8 @@ Vercel team issuer設定要求成功。GCP amuhon-vercel-preview / vercel作成�
 providerの条件、issuer、subject mapping、ACTIVEを照合しamuhon-preprintのみにroles/run.invoker付与済み。長期鍵なし。実トークン交換と自動起動は未検証。次はCLI認証、Preview限定の変数登録と保護確認。
 CLI認証待ちの間、Preview限定で非秘密のtestモード・決済前生成フラグ・WIF audienceを設定する。
 4変数すべてpreviewのみ登録成功、失敗0。本番未変更。Edge「Authorize App」でCLI認証待ち。認証後、stagingの許可した変数のみ転送し、ORDER_APP_ORIGINは実際の保護済みPreview URLと一致させる。
+前回CLI認証は終了コード1、whoami未認証。端末認証のみ再開。
+端末認証成功、whoami・project inspect ID一致、Preview保護有効。staging URL一致・Stripe test鍵を確認。Preview限定で必要な環境変数をCLI標準入力で追加。メール鍵・管理者・本番情報は転送しない。GitHub連携が未認可のため確定commitのgit archiveでPreviewのみ配備予定。
+一括受付失敗後、未反映を確認して個別登録成功。全12件preview限定、機密4件sensitive。e6f623dの追跡アプリファイルのみを一時ディレクトリから--target previewでビルド。成功後、保護状態と専用aliasを確認する。
+初回 --target preview はCLIが「初回はProduction」と拒否。--prodは実行せず、初回Preview可否を確認。
+Vercel公式 https://vercel.com/docs/deployments/environments#first-deployment とAPIで初回Production必須・現デプロイ0を確認。staging DBはtest、ready10 failed1、queued/renderingなし。初回限定でアプリなし・ドメイン割当なし・認証保護の404のみ配置する案を運営者へ提示。回答まで実行禁止。承認後は初回配備結果と保護・aliasなしを検証し、既存の抽出済みソースでPreviewに進む。
