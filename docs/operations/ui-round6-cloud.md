@@ -197,3 +197,8 @@ CLI認証待ちの間、Preview限定で非秘密のtestモード・決済前生
 一括受付失敗後、未反映を確認して個別登録成功。全12件preview限定、機密4件sensitive。e6f623dの追跡アプリファイルのみを一時ディレクトリから--target previewでビルド。成功後、保護状態と専用aliasを確認する。
 初回 --target preview はCLIが「初回はProduction」と拒否。--prodは実行せず、初回Preview可否を確認。
 Vercel公式 https://vercel.com/docs/deployments/environments#first-deployment とAPIで初回Production必須・現デプロイ0を確認。staging DBはtest、ready10 failed1、queued/renderingなし。初回限定でアプリなし・ドメイン割当なし・認証保護の404のみ配置する案を運営者へ提示。回答まで実行禁止。承認後は初回配備結果と保護・aliasなしを検証し、既存の抽出済みソースでPreviewに進む。
+## 427f987以降
+運営者が初回のみ空404のProduction扱いを承認。amuhon-staging ID一致・デプロイ0・preview認証有効・12変数全てpreview限定を再確認。隔離した静的404のみを--prebuilt --prod --skip-domainで配置し、保護とaliasとファイルを検査する。
+初回dpl_D2x4CGiLbFPk8gzvzXUGawCcdurs READY。APIファイル一覧はconfig.jsonとstatic/404.htmlの2件のみ、alias 0、Production変数0。匿名GET /、/api/orders、/create は全て404。/の匿名応答は35バイトで配置した空404と一致し、認証前に配信された。ssoProtection.deploymentType=preview では初回Production固有URLが保護されていない。承認条件により本体配備前に停止。追加課金操作・Worker起動なし。
+次回はVercel AuthenticationのStandard Protection（production domains以外）を無償範囲で確認し、初回固有URLが匿名アクセスで認証を要求すること、aliasなしを実測してからPreviewへ。初回配置の再実行禁止。Web待ち時間・スマホ・WIFトークン交換は未測定。2 vCPU/4 GiB維持、先行生成保留、待機表示は後日。
+月額モデル例（USD、実契約・実請求とは区別）上表にVercel20、Supabase Pro 1プロジェクト25、Registry増分0.08を加算。Resend無料枠（月3000/日100以内）、Scheduler共用3件以内、Storage 100GB・Supabase転送250GB以内と仮定。販売30/100/300冊、購入率10～50%でCloud Run無料枠前45.24～46.14 / 45.61～48.61 / 46.66～55.68、同全枠あり45.08 / 45.08 / 45.08～50.46。500ページ3000回でPDF+PNGだけで月約40.4GB増、削除保留で累積。超過、追加DB、GCP転送、ドメイン、決済手数料、税等は別。https://supabase.com/pricing https://resend.com/pricing
