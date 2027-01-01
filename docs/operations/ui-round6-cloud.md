@@ -217,3 +217,8 @@ amuhon-preprint-vm45p 02:24:20.465～02:25:03.940 UTC、43.475秒、1成功。�
 最終確認でタイムアウト、決済試行0件。12変数にSTRIPE_WEBHOOK_SECRETがなく、stripe-mode.tsのreconcileでunknownとなる。既存のテスト環境の署名設定のみPreview sensitiveへ追加し同一ソースを再配備、既存注文を再開。Stripe側エンドポイント変更なし。
 Preview限定登録成功。設定反映のため同一ef63ea1をPreviewに再ビルドする。
 qoxvo899x受付。Web生成とWIF確認は完了。未完了は新ビルド保護確認、Preview alias切替、/orderからweb8aの保存済み配送先で最終確認・テストCheckout。
+qoxvo899x READY、Preview限定13件、固有URL匿名3経路302。既存のPreview専用aliasをこのビルドへ切り替える。
+alias切替済、匿名はトップと注文APIで認証転送、認証後200/405。web8aを再開、決済入力は行わない。
+配送確定済みの同一注文を復元。確認52p 1980円、未同意時無効、同意後Checkout200・cs_test_に遷移。DB session1 dispatch1 live=false、両hash一致。7秒後の価格文字列未検出につき既存セッションに限りsandbox読取・表示確認を行う。
+Stripeテストアカウント一致。client_reference_idとmetadata.order_id一致1件、open / unpaid / livemode=false、1980 JPY。checkout.stripe.comの同一既存セッションを隔離ブラウザーで再表示し金額確認。決済操作なし。生成・決済試行追加なし。第6弾のWeb連携確認完了。
+運営者確認URL https://amuhon-stg-e6f623d-madhouse202-7974.vercel.app/create （PC停止可、同チームのVercelアカウントで認証。下書きはブラウザー別。実機未確認）。初回本棚500の原因未確定。再発時は時刻と/api/worksログを照合。発送目安のPreview設定は未設定。性能・費用は既存表を使用、今回52pのCloud Run単体追加分は枠前約0.00264 USD。実請求未確認。Scheduler停止維持、追加契約なし。第5工程へ進まず確認待ち。
